@@ -83,17 +83,18 @@ class WorkerDatabase implements Extension
         }
 
         $token = $_SERVER['TEST_TOKEN'];
-
-        // Primero el límite: un worker de más no tiene que llegar a crear una base.
-        self::assert_token($token, self::max_workers());
-
-        // La aplicación se arma sólo para leer la titular de la configuración y conectarse. Se descarta al terminar.
-        $creator = new class {
-            use CreatesApplication;
-        };
-        $app = $creator->createApplication();
+        $app = null;
 
         try {
+            // Primero el límite: un worker de más no tiene que llegar a crear una base.
+            self::assert_token($token, self::max_workers());
+
+            // La aplicación se arma sólo para leer la titular de la configuración y conectarse. Se descarta al terminar.
+            $creator = new class {
+                use CreatesApplication;
+            };
+            $app = $creator->createApplication();
+
             $slot = self::slot_database_from((string) $app['config']->get(self::database_config_key($app)));
 
             self::assert_slot_database($slot);
@@ -104,10 +105,33 @@ class WorkerDatabase implements Extension
             self::prepare($slot, $target);
 
             self::log_prepare($token, $slot, $target, microtime(true) - $started_at);
+        } catch (RuntimeException $exception) {
+            self::stop_worker($exception->getMessage());
         } finally {
-            DB::disconnect();
-            $app->flush();
+            if ($app !== null) {
+                DB::disconnect();
+                $app->flush();
+            }
         }
+    }
+
+    /**
+     * Corta el worker con un mensaje claro en la salida de errores.
+     *
+     * 🔴 NO alcanza con lanzar la excepción: PHPUnit atrapa los errores de una extensión, los anota como "advertencia del runner" y SIGUE
+     * corriendo los tests. Medido con `--processes=7` y el máximo en 6: el worker 7 siguió y Laravel le creó una `<titular>_test_7`
+     * VACÍA para las clases con `DatabaseTransactions`, con errores `Table ... doesn't exist` en los tests que le tocaron. Un worker
+     * sin su base completa no tiene que correr ningún test, así que se termina el proceso: ParaTest informa que el worker murió.
+     *
+     * @param string $message Qué salió mal y qué hacer.
+     *
+     * @return void
+     */
+    private static function stop_worker(string $message): void
+    {
+        fwrite(STDERR, PHP_EOL . '[WorkerDatabase] ' . $message . PHP_EOL);
+
+        exit(1);
     }
 
     /**
