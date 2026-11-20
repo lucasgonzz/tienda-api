@@ -4,6 +4,7 @@ namespace Tests;
 
 use Illuminate\Contracts\Console\Kernel;
 use Tests\Fakes\EntornoSinCredenciales;
+use Tests\Parallel\WorkerDatabase;
 
 trait CreatesApplication
 {
@@ -24,6 +25,10 @@ trait CreatesApplication
         $app = require __DIR__.'/../bootstrap/app.php';
 
         $app->make(Kernel::class)->bootstrap();
+
+        // 🔴 En paralelo, TODO test (tenga o no trait de base) corre en la base de su worker, no en la titular compartida.
+        // Se registra en cada aplicación porque hay una por test. En serie el callback no corre. Ver `WorkerDatabase`.
+        WorkerDatabase::register();
 
         return $app;
     }

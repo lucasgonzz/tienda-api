@@ -12,6 +12,13 @@
             <directory suffix="Test.php">./tests/Feature</directory>
         </testsuite>
     </testsuites>
+    <!--
+        🔴 Prepara la base de cada worker de ParaTest (clon completo de la titular) y es inerte en serie.
+        Ver tests/Parallel/WorkerDatabase.php: sin esto, las clases sin DatabaseTransactions corren en la titular compartida.
+    -->
+    <extensions>
+        <bootstrap class="Tests\Parallel\WorkerDatabase"/>
+    </extensions>
     <source>
         <include>
             <directory suffix=".php">./app</directory>
@@ -20,7 +27,13 @@
     <php>
         <env name="APP_ENV" value="testing"/>
         <env name="BCRYPT_ROUNDS" value="4"/>
-        <env name="CACHE_DRIVER" value="array"/>
+        <!--
+            🔴 Caché y sesión en memoria, fijadas como <server> y como <env force>: sin eso, pasar la opción env=testing (cuyo .env.testing
+            suele traer `file`) o una variable exportada hace que los workers compartan el limitador de pedidos en disco
+            (medido: ~400 respuestas 429 con 6 workers). Mismo criterio que BROADCAST_DRIVER más abajo.
+        -->
+        <server name="CACHE_DRIVER" value="array"/>
+        <env name="CACHE_DRIVER" value="array" force="true"/>
         <!--
             🔴 NO descomentar estas dos sin leer esto.
 
@@ -70,7 +83,8 @@
         <server name="BROADCAST_DRIVER" value="log"/>
         <env name="BROADCAST_DRIVER" value="log" force="true"/>
         <env name="QUEUE_CONNECTION" value="sync"/>
-        <env name="SESSION_DRIVER" value="array"/>
+        <server name="SESSION_DRIVER" value="array"/>
+        <env name="SESSION_DRIVER" value="array" force="true"/>
         <env name="TELESCOPE_ENABLED" value="false"/>
     </php>
 </phpunit>
