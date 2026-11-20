@@ -121,7 +121,9 @@ explica. Cada worker clona la titular al arrancar (unos segundos) y consume memo
 - Antes de una corrida completa conviene dejar la titular como el fixture (DROP + CREATE y reimportar): un test que falla puede
   dejar tablas renombradas (`*_escondida_test`) en la titular. Las bases de los workers se recrean solas en cada corrida.
 - `--env=testing` ya no hace falta, y tampoco molesta: `phpunit.xml` fija caché y sesión en `array`.
-- Para limpiar las bases de los workers al terminar: `--drop-databases`.
+- Las bases de los workers quedan al terminar la corrida y se recrean solas en la siguiente. `--drop-databases` **no** las borra
+  con ParaTest 7 (medido: el callback de cierre de Laravel no corre con ese runner). Para limpiar:
+  `DROP DATABASE tienda_testing_s<N>_test_<K>` (K = 1…N workers usados).
 - Un número de casos igual no prueba cobertura: comparalo con `php vendor/bin/phpunit --list-tests --testsuite=Unit,Feature`
   (nombre y repeticiones) y compará estado y aserciones por caso con la corrida en serie.
 
