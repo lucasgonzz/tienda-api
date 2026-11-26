@@ -20,6 +20,10 @@ trait CreatesApplication
      */
     public function createApplication()
     {
+        // 🔴 Si el test anterior dejó exportada la base de su worker al entorno (`WorkerDatabase::route_test_case()`) y su `tearDown` no
+        // llegó a restaurarla, se restaura ANTES de arrancar: ninguna aplicación ni proceso hijo hereda la base del test anterior.
+        WorkerDatabase::restore_environment();
+
         EntornoSinCredenciales::aplicar();
 
         $app = require __DIR__.'/../bootstrap/app.php';

@@ -32,6 +32,8 @@ use Tests\CreatesApplication;
  *     que hereda `TEST_TOKEN`) queda inerte (`must_prepare()`).
  *  2. Como callback de `ParallelTesting::setUpTestCase` (lo registra `Tests\CreatesApplication`) manda TODO test, tenga trait o no,
  *     a la base de su worker (`route_test_case()`).
+ *  3. Esa misma base se exporta al ENTORNO del proceso (`DB_DATABASE`, y `DATABASE_URL` si la conexión la usa) mientras dura el test, y
+ *     se restaura al terminar (`restore_environment()`): ver el 🔴 de `route_test_case()`.
  *
  * Nada de esto toca la titular salvo para leerla, ni se aplica a otra base que no sea una titular de slot
  * (`tienda_testing_s<N>`): ver `assert_slot_database()`.
@@ -58,6 +60,21 @@ class WorkerDatabase implements Extension
      * @var string
      */
     private const TOKEN_PATTERN = '/^[1-9][0-9]*\z/';
+
+    /**
+     * Valor que tenían (`false` = sin definir) las variables de entorno que el ruteo exportó, tomado ANTES de la primera exportación.
+     * Vacío cuando no hay nada exportado.
+     *
+     * @var array<string, string|false>
+     */
+    private static $original_environment = [];
+
+    /**
+     * Valor que el ruteo dejó en cada variable de entorno exportada: sirve para restaurar sólo lo que sigue siendo nuestro.
+     *
+     * @var array<string, string>
+     */
+    private static $exported_environment = [];
 
     /**
      * Extensión de PHPUnit: prepara la base del worker, una sola vez por proceso worker de ParaTest.
@@ -177,6 +194,12 @@ class WorkerDatabase implements Extension
         ParallelTesting::setUpTestCase(function () {
             WorkerDatabase::route_test_case();
         });
+
+        // El entorno exportado vale mientras dura el test: al terminar vuelve a como estaba (además, `createApplication()` lo
+        // restaura antes de cada arranque, por si este callback no corrió).
+        ParallelTesting::tearDownTestCase(function () {
+            WorkerDatabase::restore_environment();
+        });
     }
 
     /**
@@ -185,6 +208,13 @@ class WorkerDatabase implements Extension
      * 🔴 Corre en TODOS los tests (no sólo en los que Laravel rutea por su cuenta). Para una clase con `DatabaseTransactions`
      * Laravel ya cambió a la misma base antes de que corra este callback, así que acá no cambia nada. No abre ninguna conexión:
      * sólo cambia la configuración y vacía la conexión (`DB::purge()`) para que la próxima consulta use la base nueva.
+     *
+     * 🔴 `config()` vive en la memoria de ESTE proceso: un hijo lanzado con `proc_open` (un test que arranca otro intérprete PHP con
+     * `getenv()` y hace `bootstrap()` de Laravel) relee su entorno y se conectaba a la TITULAR, no a la base del worker. Con
+     * `OrderEmailsTest::test_concurrente_claim_en_dos_procesos_y_huerfano_no_reintentable` el hijo no encontraba el pedido
+     * (`ModelNotFoundException`) y, si en vez de leer hubiera escrito, habría ensuciado la titular compartida por todos los workers. Por eso
+     * la base del worker se exporta TAMBIÉN al entorno (`export_database_to_environment()`), aunque Laravel ya hubiera cambiado la
+     * configuración (clases con `DatabaseTransactions`). No lo "simplifiques" a sólo `config()`.
      *
      * @return void
      *
@@ -208,6 +238,9 @@ class WorkerDatabase implements Extension
 
         $target = self::worker_database_name($slot, ParallelTesting::token());
 
+        // Antes del corte por "ya está ruteada": los hijos no leen la configuración de este proceso sino su entorno.
+        self::export_database_to_environment($target);
+
         if ($current === $target) {
             return;
         }
@@ -223,6 +256,73 @@ class WorkerDatabase implements Extension
         }
 
         config([self::database_config_key() => $target]);
+    }
+
+    /**
+     * Exporta la base del worker al entorno del proceso (`putenv`) para que los hijos lanzados con `proc_open` la vean.
+     *
+     * Sólo toca `DB_DATABASE` y, si la conexión se arma con una URL (`DATABASE_URL` en el entorno), la base dentro de esa URL; nunca
+     * agrega ni cambia otra variable (ninguna credencial). Sólo escribe con `putenv()`, no en `$_SERVER`/`$_ENV`: Laravel lee de ahí primero,
+     * así que las aplicaciones de este proceso siguen viendo la titular configurada y ahí no cambia nada. Guarda el valor original (la
+     * primera vez) para `restore_environment()`.
+     *
+     * @param string $target Base del worker (`<titular>_test_<N>`, ya validada).
+     *
+     * @return void
+     */
+    private static function export_database_to_environment(string $target): void
+    {
+        self::export_environment('DB_DATABASE', $target);
+
+        $url = getenv('DATABASE_URL');
+
+        if (is_string($url) && $url !== '') {
+            // Misma sustitución que Laravel (`TestDatabases::switchToDatabase`) y que `route_test_case()` para la configuración.
+            self::export_environment('DATABASE_URL', preg_replace('/^(.*)(\/[\w-]*)(\??.*)$/', "$1/{$target}$3", $url));
+        }
+    }
+
+    /**
+     * Pone una variable en el entorno del proceso recordando cómo estaba antes de la primera exportación.
+     *
+     * @param string $name Nombre de la variable.
+     * @param string $value Valor a exportar.
+     *
+     * @return void
+     */
+    private static function export_environment(string $name, string $value): void
+    {
+        if (! array_key_exists($name, self::$original_environment)) {
+            self::$original_environment[$name] = getenv($name);
+        }
+
+        putenv($name . '=' . $value);
+
+        self::$exported_environment[$name] = $value;
+    }
+
+    /**
+     * Devuelve el entorno a como estaba antes del ruteo: las variables exportadas vuelven a su valor original (o se borran si no existían).
+     * Sólo se restaura lo que sigue valiendo lo que el ruteo dejó: si un test cambió la variable por su cuenta, no se le pisa.
+     *
+     * Es idempotente y no hace nada si no hay nada exportado (serie, `without_databases`, proceso principal). La llama el callback de
+     * `tearDown` y `Tests\CreatesApplication::createApplication()` (antes de cada arranque), así que ninguna aplicación nueva ni ningún hijo
+     * posterior hereda la base del test anterior.
+     *
+     * @return void
+     */
+    public static function restore_environment(): void
+    {
+        foreach (self::$original_environment as $name => $original) {
+            if (getenv($name) !== (self::$exported_environment[$name] ?? null)) {
+                continue;
+            }
+
+            putenv($original === false ? $name : $name . '=' . $original);
+        }
+
+        self::$original_environment = [];
+        self::$exported_environment = [];
     }
 
     /**
