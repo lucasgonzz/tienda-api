@@ -6,6 +6,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\ParallelTesting;
 use RuntimeException;
 use Tests\Fakes\EntornoSinCredenciales;
+use Tests\Parallel\WorkerDatabase;
 use Tests\TestCase;
 
 /**
@@ -35,13 +36,19 @@ class WorkerChildProcessEnvironmentTest extends TestCase
     private $saved_env = [];
 
     /**
-     * Se guarda el estado de las variables que estos tests tocan, para devolverlo en `tearDown()`.
+     * Normaliza el entorno y guarda el estado de las variables que estos tests tocan, para devolverlo en `tearDown()`.
+     *
+     * 🔴 Dentro de un worker real el ruteo propio del test ya exportó la base del worker durante `parent::setUp()`. Se lo restaura acá
+     * para partir siempre de lo mismo que en serie (la titular) y para que el estado interno del ruteo quede vacío: de otro modo los
+     * tests que simulan un worker y restauran dejarían el entorno en un valor que el `tearDown` real ya no sabe deshacer.
      *
      * @return void
      */
     protected function setUp(): void
     {
         parent::setUp();
+
+        WorkerDatabase::restore_environment();
 
         foreach (['DB_DATABASE', 'DATABASE_URL'] as $name) {
             $this->saved_env[$name] = getenv($name);
@@ -190,8 +197,7 @@ class WorkerChildProcessEnvironmentTest extends TestCase
      */
     public function test_serial_run_and_without_databases_keep_the_slot_for_children()
     {
-        // En serie es la titular; dentro de un worker real es la base de ese worker, que ya exportó el ruteo propio del test: lo que se
-        // exige es que la simulación de serie / without_databases no cambie NADA.
+        // Lo que se exige es que la simulación de serie / without_databases no cambie NADA respecto de lo que había.
         $slot = (string) getenv('DB_DATABASE');
         $before = getenv();
 
