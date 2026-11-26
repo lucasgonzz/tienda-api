@@ -12,9 +12,9 @@ use App\User;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
 use RuntimeException;
@@ -48,6 +48,9 @@ class TestBuyerAccessHelper
     /** Segundos de espera mínima entre dos actualizaciones de `last_used_at` del mismo grant. */
     const SEGUNDOS_ENTRE_USOS = 60;
 
+    /** Segundos que se recuerda en la caché entre requests un «el esquema existe». */
+    const SEGUNDOS_CACHE_ESQUEMA_PRESENTE = 300;
+
     /** Segundos que se recuerda un «el esquema NO existe» (un «existe» se recuerda mientras viva el proceso). */
     const SEGUNDOS_RECUERDO_ESQUEMA_AUSENTE = 60;
 
@@ -66,9 +69,14 @@ class TestBuyerAccessHelper
     /**
      * Indica si las dos tablas (autorizaciones y auditoría) existen en la base.
      *
-     * El resultado se recuerda por nombre de tabla: un «existe» para siempre dentro del proceso y un
-     * «no existe» sólo unos segundos (así una tienda que sigue corriendo mientras empresa-api actualiza
-     * el sistema empieza a usar la función sin reiniciarse).
+     * Se recuerda sólo la EXISTENCIA del esquema (nunca el estado de una autorización: una revocación
+     * se evalúa siempre contra la base), en dos niveles:
+     *   1. memo en el proceso (`$memo_esquema`), que en PHP-FPM dura una request;
+     *   2. caché compartida entre requests (`Cache`): 300 s si existe, 60 s si no existe (así una tienda
+     *      que sigue corriendo mientras empresa-api actualiza el sistema empieza a usar la función sin
+     *      reiniciarse). La clave incluye la base y los nombres de las tablas, porque los tests cambian
+     *      `config('comprador_prueba.tabla_grants')` para simular una empresa vieja.
+     * Si el store de caché falla se consulta directo: nunca rompe la request ni cambia la decisión.
      *
      * @return bool true si la función está disponible.
      */
@@ -77,18 +85,40 @@ class TestBuyerAccessHelper
         // Nombres de las tablas, leídos en cada llamada (no fijos por proceso).
         $tabla_grants = config('comprador_prueba.tabla_grants');
         $tabla_eventos = config('comprador_prueba.tabla_eventos');
-        $clave = $tabla_grants.'|'.$tabla_eventos;
 
-        // Respuesta recordada, si sigue vigente.
+        try {
+            $base = (string) DB::connection()->getDatabaseName();
+        } catch (Throwable $excepcion) {
+            // Sin conexión no hay forma de saberlo: la función se considera apagada (comportamiento de antes).
+            return false;
+        }
+
+        $clave = $base.'|'.$tabla_grants.'|'.$tabla_eventos;
+
+        // Nivel 1: respuesta recordada en el proceso, si sigue vigente.
         if (isset(self::$memo_esquema[$clave]) && (self::$memo_esquema[$clave]['existe'] || self::$memo_esquema[$clave]['hasta'] > time())) {
             return self::$memo_esquema[$clave]['existe'];
         }
 
+        // Nivel 2: caché entre requests (1 = existe, 0 = no existe). Un fallo del store no es un error.
+        $clave_de_cache = 'comprador_prueba:esquema:'.sha1($clave);
+        $recordado = null;
         try {
-            $existe = Schema::hasTable($tabla_grants) && Schema::hasTable($tabla_eventos);
+            $recordado = Cache::get($clave_de_cache);
         } catch (Throwable $excepcion) {
-            // Sin poder consultar el esquema la función se considera apagada (comportamiento de antes).
-            $existe = false;
+            $recordado = null;
+        }
+
+        if ($recordado === 1 || $recordado === 0) {
+            $existe = ($recordado === 1);
+        } else {
+            $existe = self::existen_las_tablas([$tabla_grants, $tabla_eventos]);
+
+            try {
+                Cache::put($clave_de_cache, $existe ? 1 : 0, $existe ? self::SEGUNDOS_CACHE_ESQUEMA_PRESENTE : self::SEGUNDOS_RECUERDO_ESQUEMA_AUSENTE);
+            } catch (Throwable $excepcion) {
+                // Sin caché se vuelve a consultar en la próxima request: más lento, igual de correcto.
+            }
         }
 
         self::$memo_esquema[$clave] = [
@@ -97,6 +127,35 @@ class TestBuyerAccessHelper
         ];
 
         return $existe;
+    }
+
+    /**
+     * Consulta puntual (una sola query, por nombre) de si TODAS las tablas indicadas existen en la base
+     * actual. Evita `Schema::hasTable`, que en Laravel 10 lista todo `information_schema.tables`.
+     *
+     * @param  string[]  $tablas  Nombres de tabla (los de la configuración).
+     * @return bool  true si existen todas; false si falta alguna o la consulta falla.
+     */
+    protected static function existen_las_tablas(array $tablas)
+    {
+        // Nombres sin repetir y marcadores `?` para el binding (los nombres nunca se concatenan en el SQL).
+        $nombres = array_values(array_unique(array_filter($tablas, 'is_string')));
+        if (count($nombres) === 0) {
+            return false;
+        }
+
+        try {
+            $marcadores = implode(', ', array_fill(0, count($nombres), '?'));
+            $filas = DB::select(
+                'select count(distinct table_name) as total from information_schema.tables where table_schema = database() and table_name in ('.$marcadores.')',
+                $nombres
+            );
+
+            return (int) $filas[0]->total === count($nombres);
+        } catch (Throwable $excepcion) {
+            // Sin poder consultar el esquema la función se considera apagada (comportamiento de antes).
+            return false;
+        }
     }
 
     /**
