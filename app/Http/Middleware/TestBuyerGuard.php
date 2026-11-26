@@ -36,13 +36,20 @@ class TestBuyerGuard
      */
     public function handle(Request $request, Closure $next)
     {
-        // Sin las tablas de empresa-api la función no existe: comportamiento de siempre.
-        if (!TestBuyerAccessHelper::esquema_disponible()) {
+        // El login lo resuelve su controlador (antes de autenticarse no hay identidad que cortar).
+        if ($request->isMethod('POST') && $request->is('login')) {
             return $next($request);
         }
 
-        // El login lo resuelve su controlador (antes de autenticarse no hay identidad que cortar).
-        if ($request->isMethod('POST') && $request->is('login')) {
+        $estado_del_esquema = TestBuyerAccessHelper::esquema_estado();
+
+        // No se pudo verificar el esquema (error de consulta): falla CERRADA sólo para el dominio de prueba.
+        if ($estado_del_esquema === TestBuyerAccessHelper::ESQUEMA_DESCONOCIDO) {
+            return $this->resolver_sin_esquema_verificable($request, $next);
+        }
+
+        // Sin las tablas de empresa-api la función no existe: comportamiento de siempre.
+        if ($estado_del_esquema !== TestBuyerAccessHelper::ESQUEMA_EXISTE) {
             return $next($request);
         }
 
@@ -96,6 +103,40 @@ class TestBuyerGuard
 
         if (!is_null($grant_usado)) {
             TestBuyerAccessHelper::marcar_uso($grant_usado);
+        }
+
+        return $next($request);
+    }
+
+    /**
+     * Qué hacer cuando el esquema NO se pudo verificar (la consulta falló, no es que falten las tablas).
+     *
+     * Sin poder leer las autorizaciones no se puede asegurar que una sesión de prueba siga vigente, así que
+     * toda request que ponga en juego un comprador del dominio de prueba (sesión, identidad de checkout o email
+     * de la request) se corta con 503 `acceso_de_prueba_no_verificable` y sin tocar la sesión (no hay
+     * evidencia de revocación: se reintenta). Los compradores comunes y los anónimos pasan como siempre. Si
+     * ni siquiera se puede resolver quién es el comprador, también se cierra: la base está fallando y esa
+     * request habría fallado igual.
+     *
+     * @param  \Illuminate\Http\Request  $request
+     * @param  \Closure                  $next
+     * @return mixed
+     */
+    protected function resolver_sin_esquema_verificable(Request $request, Closure $next)
+    {
+        try {
+            foreach (TestBuyerAccessHelper::compradores_de_la_request($request) as $buyer) {
+                if (TestBuyerAccessHelper::es_de_prueba_por_email($buyer)) {
+                    return $this->responder(503, 'acceso_de_prueba_no_verificable', 'No se pudo verificar la autorización de la cuenta de prueba. Reintentá en unos minutos.');
+                }
+            }
+        } catch (\Throwable $excepcion) {
+            return $this->responder(503, 'acceso_de_prueba_no_verificable', 'No se pudo verificar la autorización de la cuenta de prueba. Reintentá en unos minutos.');
+        }
+
+        // Un email de prueba que todavía no existe no puede usarse para escribir mientras no se pueda verificar.
+        if (!TestBuyerAccessHelper::request_permitida($request) && TestBuyerAccessHelper::es_email_de_prueba($request->input('email'))) {
+            return $this->responder(503, 'acceso_de_prueba_no_verificable', 'No se pudo verificar la autorización de la cuenta de prueba. Reintentá en unos minutos.');
         }
 
         return $next($request);

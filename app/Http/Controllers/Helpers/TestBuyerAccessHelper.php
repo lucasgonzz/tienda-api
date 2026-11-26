@@ -51,8 +51,17 @@ class TestBuyerAccessHelper
     /** Segundos que se recuerda en la caché entre requests un «el esquema existe». */
     const SEGUNDOS_CACHE_ESQUEMA_PRESENTE = 300;
 
-    /** Segundos que se recuerda un «el esquema NO existe» (un «existe» se recuerda mientras viva el proceso). */
+    /**
+     * Segundos que se recuerda un «el esquema NO existe» (en la caché y en el memo del proceso). Un «existe» se
+     * recuerda 300 s en la caché (`SEGUNDOS_CACHE_ESQUEMA_PRESENTE`) y, dentro del proceso, hasta que termine.
+     * Un «desconocido» (la consulta falló) no se recuerda nunca.
+     */
     const SEGUNDOS_RECUERDO_ESQUEMA_AUSENTE = 60;
+
+    /** Estados posibles de `esquema_estado()`. */
+    const ESQUEMA_EXISTE = 'existe';
+    const ESQUEMA_NO_EXISTE = 'no_existe';
+    const ESQUEMA_DESCONOCIDO = 'desconocido';
 
     /**
      * Memo de `esquema_disponible()` por par de nombres de tabla: `['clave' => ['existe' => bool, 'hasta' => int]]`.
@@ -69,53 +78,87 @@ class TestBuyerAccessHelper
     /**
      * Indica si las dos tablas (autorizaciones y auditoría) existen en la base.
      *
-     * Se recuerda sólo la EXISTENCIA del esquema (nunca el estado de una autorización: una revocación
-     * se evalúa siempre contra la base), en dos niveles:
-     *   1. memo en el proceso (`$memo_esquema`), que en PHP-FPM dura una request;
-     *   2. caché compartida entre requests (`Cache`): 300 s si existe, 60 s si no existe (así una tienda
-     *      que sigue corriendo mientras empresa-api actualiza el sistema empieza a usar la función sin
-     *      reiniciarse). La clave incluye la base y los nombres de las tablas, porque los tests cambian
-     *      `config('comprador_prueba.tabla_grants')` para simular una empresa vieja.
-     * Si el store de caché falla se consulta directo: nunca rompe la request ni cambia la decisión.
+     * Atajo booleano de `esquema_estado()`: un estado DESCONOCIDO cuenta como «no disponible» para quien
+     * sólo necesita saber si puede usar la función (comandos, auditoría de login). Quien decide un
+     * acceso (middleware, login) tiene que usar `esquema_estado()` para no confundir «no existe» con
+     * «no pude averiguarlo».
      *
      * @return bool true si la función está disponible.
      */
     public static function esquema_disponible()
     {
-        // Nombres de las tablas, leídos en cada llamada (no fijos por proceso).
-        $tabla_grants = config('comprador_prueba.tabla_grants');
-        $tabla_eventos = config('comprador_prueba.tabla_eventos');
+        return self::esquema_estado() === self::ESQUEMA_EXISTE;
+    }
 
+    /**
+     * Clave de caché (y de memo) del estado del esquema para la base y las tablas configuradas AHORA.
+     * Depende de la base y de los nombres, porque los tests cambian `config('comprador_prueba.tabla_grants')`.
+     *
+     * @return string|null  La clave en claro, o null si no hay conexión para saber la base.
+     */
+    public static function clave_de_cache_esquema()
+    {
         try {
             $base = (string) DB::connection()->getDatabaseName();
         } catch (Throwable $excepcion) {
-            // Sin conexión no hay forma de saberlo: la función se considera apagada (comportamiento de antes).
-            return false;
+            return null;
         }
 
-        $clave = $base.'|'.$tabla_grants.'|'.$tabla_eventos;
+        return 'comprador_prueba:esquema:'.sha1($base.'|'.config('comprador_prueba.tabla_grants').'|'.config('comprador_prueba.tabla_eventos'));
+    }
+
+    /**
+     * Estado del esquema: `existe`, `no_existe` (la consulta funcionó y faltan tablas) o `desconocido`
+     * (la consulta falló: timeout, lock durante una migración, conexión caída).
+     *
+     * Sólo «existe» y «no existe» se recuerdan, y sólo la EXISTENCIA del esquema (nunca el estado de una
+     * autorización: una revocación se evalúa siempre contra la base):
+     *   1. memo en el proceso (`$memo_esquema`), que en PHP-FPM dura una request;
+     *   2. caché compartida entre requests (`Cache`): 300 s si existe, 60 s si no existe (así una tienda
+     *      que sigue corriendo mientras empresa-api actualiza el sistema empieza a usar la función sin
+     *      reiniciarse).
+     * «Desconocido» NUNCA se recuerda (se reintenta en la próxima request) y se deja un aviso en el log sin
+     * datos sensibles. Si el store de caché falla se consulta directo.
+     *
+     * @return string  Una de las constantes `ESQUEMA_*`.
+     */
+    public static function esquema_estado()
+    {
+        $clave = self::clave_de_cache_esquema();
+
+        // Sin conexión no se puede saber nada: desconocido (y se registra).
+        if (is_null($clave)) {
+            Log::warning('comprador de prueba: no se pudo determinar la base para verificar el esquema');
+
+            return self::ESQUEMA_DESCONOCIDO;
+        }
 
         // Nivel 1: respuesta recordada en el proceso, si sigue vigente.
         if (isset(self::$memo_esquema[$clave]) && (self::$memo_esquema[$clave]['existe'] || self::$memo_esquema[$clave]['hasta'] > time())) {
-            return self::$memo_esquema[$clave]['existe'];
+            return self::$memo_esquema[$clave]['existe'] ? self::ESQUEMA_EXISTE : self::ESQUEMA_NO_EXISTE;
         }
 
         // Nivel 2: caché entre requests (1 = existe, 0 = no existe). Un fallo del store no es un error.
-        $clave_de_cache = 'comprador_prueba:esquema:'.sha1($clave);
         $recordado = null;
         try {
-            $recordado = Cache::get($clave_de_cache);
+            $recordado = Cache::get($clave);
         } catch (Throwable $excepcion) {
             $recordado = null;
         }
 
-        if ($recordado === 1 || $recordado === 0) {
-            $existe = ($recordado === 1);
+        // El store puede devolver el entero como texto (Redis): se compara por valor, no por tipo.
+        if (is_numeric($recordado) && in_array((int) $recordado, [0, 1], true)) {
+            $existe = ((int) $recordado === 1);
         } else {
-            $existe = self::existen_las_tablas([$tabla_grants, $tabla_eventos]);
+            $existe = self::existen_las_tablas([config('comprador_prueba.tabla_grants'), config('comprador_prueba.tabla_eventos')]);
+
+            // La consulta falló: no se recuerda nada.
+            if (is_null($existe)) {
+                return self::ESQUEMA_DESCONOCIDO;
+            }
 
             try {
-                Cache::put($clave_de_cache, $existe ? 1 : 0, $existe ? self::SEGUNDOS_CACHE_ESQUEMA_PRESENTE : self::SEGUNDOS_RECUERDO_ESQUEMA_AUSENTE);
+                Cache::put($clave, $existe ? 1 : 0, $existe ? self::SEGUNDOS_CACHE_ESQUEMA_PRESENTE : self::SEGUNDOS_RECUERDO_ESQUEMA_AUSENTE);
             } catch (Throwable $excepcion) {
                 // Sin caché se vuelve a consultar en la próxima request: más lento, igual de correcto.
             }
@@ -126,7 +169,19 @@ class TestBuyerAccessHelper
             'hasta'  => time() + self::SEGUNDOS_RECUERDO_ESQUEMA_AUSENTE,
         ];
 
-        return $existe;
+        return $existe ? self::ESQUEMA_EXISTE : self::ESQUEMA_NO_EXISTE;
+    }
+
+    /**
+     * Indica si un comprador (o una identidad) queda alcanzado por el cierre «no verificable»: cuando el
+     * esquema es DESCONOCIDO sólo se cierra para el dominio de prueba; los demás pasan como siempre.
+     *
+     * @param  \App\Buyer|null  $buyer  Comprador a revisar (null = sin identidad).
+     * @return bool
+     */
+    public static function es_de_prueba_por_email(?Buyer $buyer)
+    {
+        return !is_null($buyer) && self::es_email_de_prueba($buyer->email);
     }
 
     /**
@@ -134,7 +189,8 @@ class TestBuyerAccessHelper
      * actual. Evita `Schema::hasTable`, que en Laravel 10 lista todo `information_schema.tables`.
      *
      * @param  string[]  $tablas  Nombres de tabla (los de la configuración).
-     * @return bool  true si existen todas; false si falta alguna o la consulta falla.
+     * @return bool|null  true si existen todas; false si la consulta funcionó y falta alguna; null si la
+     *                    consulta FALLÓ (no se sabe: el llamador no debe recordar ni suponer nada).
      */
     protected static function existen_las_tablas(array $tablas)
     {
@@ -153,8 +209,10 @@ class TestBuyerAccessHelper
 
             return (int) $filas[0]->total === count($nombres);
         } catch (Throwable $excepcion) {
-            // Sin poder consultar el esquema la función se considera apagada (comportamiento de antes).
-            return false;
+            // No se sabe: se avisa (sin nombres de tabla ni datos) y se devuelve null.
+            Log::warning('comprador de prueba: falló la consulta del esquema ('.get_class($excepcion).')');
+
+            return null;
         }
     }
 
@@ -454,7 +512,22 @@ class TestBuyerAccessHelper
      */
     public static function permitir_login(Buyer $buyer, Request $request)
     {
-        if (!self::esquema_disponible()) {
+        $estado_del_esquema = self::esquema_estado();
+
+        // No se pudo verificar el esquema: falla CERRADA sólo para el dominio de prueba (el que usa `crear`);
+        // los compradores comunes no pagan un error transitorio.
+        if ($estado_del_esquema === self::ESQUEMA_DESCONOCIDO) {
+            if (!self::es_de_prueba_por_email($buyer)) {
+                return true;
+            }
+
+            self::cortar_sesion();
+            self::auditar_sin_romper('login_denegado', null, $buyer, 'no_verificable', $request);
+
+            return false;
+        }
+
+        if ($estado_del_esquema !== self::ESQUEMA_EXISTE) {
             return true;
         }
 
