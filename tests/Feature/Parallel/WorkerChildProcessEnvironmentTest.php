@@ -62,6 +62,11 @@ class WorkerChildProcessEnvironmentTest extends TestCase
      */
     protected function tearDown(): void
     {
+        // 🔴 Primero se vacía el estado interno del ruteo y recién después se devuelven las variables: `test_database_url_...` pone una
+        // `DATABASE_URL` de mentira ANTES de simular, y el ruteo la guardaría como "original". Sin esto, el `createApplication()` del
+        // test siguiente la restauraría y todos los tests de la corrida (en serie) se conectarían con un usuario que no existe.
+        WorkerDatabase::restore_environment();
+
         foreach ($this->saved_env as $name => $value) {
             putenv($value === false ? $name : $name . '=' . $value);
         }
