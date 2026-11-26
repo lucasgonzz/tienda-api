@@ -245,8 +245,8 @@ class SoloLecturaTest extends TestCase
         $this->iniciarSesion($real->email, 'clave-de-comprador-real', $this->a['comercio']->id)->assertStatus(200);
         $respuesta = $this->pedirConSesion('POST', '/api/orders', ['cart_id' => 1, 'commerce_id' => $this->a['comercio']->id]);
 
-        $this->assertNotSame('comprador_de_prueba_solo_lectura', $respuesta->json('codigo'));
-        $this->assertNotSame('acceso_de_prueba_no_vigente', $respuesta->json('codigo'));
+        $this->assertNotSame('comprador_de_prueba_solo_lectura', (json_decode($respuesta->getContent(), true)['codigo'] ?? null));
+        $this->assertNotSame('acceso_de_prueba_no_vigente', (json_decode($respuesta->getContent(), true)['codigo'] ?? null));
         $this->assertSame(0, $this->eventos('login', $this->a['comercio']->id)->where('buyer_id', $real->id)->count(),
             'Al comprador real no se le audita nada de prueba.');
     }

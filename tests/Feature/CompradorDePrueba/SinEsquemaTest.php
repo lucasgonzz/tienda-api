@@ -67,8 +67,8 @@ class SinEsquemaTest extends TestCase
         $this->pedirConSesion('GET', '/api/user')->assertStatus(200);
 
         $pedido = $this->pedirConSesion('POST', '/api/orders', ['cart_id' => 1, 'commerce_id' => $this->a['comercio']->id]);
-        $this->assertNotSame('comprador_de_prueba_solo_lectura', $pedido->json('codigo'), 'Sin esquema no existe el código nuevo.');
-        $this->assertNotSame('acceso_de_prueba_no_vigente', $pedido->json('codigo'));
+        $this->assertNotSame('comprador_de_prueba_solo_lectura', (json_decode($pedido->getContent(), true)['codigo'] ?? null), 'Sin esquema no existe el código nuevo.');
+        $this->assertNotSame('acceso_de_prueba_no_vigente', (json_decode($pedido->getContent(), true)['codigo'] ?? null));
     }
 
     /**
