@@ -15,11 +15,11 @@ use Illuminate\Http\Request;
  *
  *   1. sin autorización vigente (revocada, vencida, de otro comercio o inexistente): corta la sesión,
  *      audita `sesion_cortada` y contesta 401 `acceso_de_prueba_no_vigente`;
- *   2. si la request nombra otro comercio que el de la autorización: audita `otro_comercio` y contesta
- *      403 `comprador_de_prueba_otro_comercio`;
- *   3. si la ruta escribe o dispara algo (pedidos, pagos, mensajes, mails) y no está en la lista blanca:
+ *   2. si la ruta escribe o dispara algo (pedidos, pagos, mensajes, mails) y no está en la lista blanca:
  *      audita `accion_bloqueada` y contesta 403 `comprador_de_prueba_solo_lectura`. El seguimiento de
- *      comportamiento se acepta en silencio (204).
+ *      comportamiento se acepta en silencio (204);
+ *   3. si la request nombra otro comercio que el de la autorización: audita `otro_comercio` y contesta
+ *      403 `comprador_de_prueba_otro_comercio`.
  *
  * Para un comprador común no cambia nada. Si las tablas de empresa-api no existen, tampoco: la tienda se
  * comporta como antes de esta función. `POST /login` queda afuera (todavía no hay identidad): lo resuelve
@@ -66,15 +66,9 @@ class TestBuyerGuard
                 return $this->responder(401, 'acceso_de_prueba_no_vigente', 'La cuenta de prueba ya no está autorizada.');
             }
 
-            // 2. Otro comercio que el de la autorización.
-            $comercio_pedido = TestBuyerAccessHelper::comercio_de_la_request($request);
-            if (!is_null($comercio_pedido) && $comercio_pedido !== (int) $grant->owner_id) {
-                TestBuyerAccessHelper::auditar_sin_romper('otro_comercio', $grant, $buyer, 'comercio '.$comercio_pedido, $request);
-
-                return $this->responder(403, 'comprador_de_prueba_otro_comercio', 'La cuenta de prueba no sirve en esta tienda.');
-            }
-
-            // 3. Sólo lectura (más el carrito).
+            // 2. Sólo lectura (más el carrito). Va antes que el chequeo de comercio porque algunas rutas GET que
+            //    escriben (favoritos) chocan con la ruta de la ficha del artículo y su segmento numérico se lee
+            //    como `commerce_id`: tienen que contestar «sólo lectura».
             if (!TestBuyerAccessHelper::request_permitida($request)) {
                 // El seguimiento de comportamiento se acepta sin escribir ni auditar (llega cada pocos segundos).
                 if (TestBuyerAccessHelper::request_ignorada($request)) {
@@ -82,6 +76,14 @@ class TestBuyerGuard
                 }
 
                 return $this->bloquear_accion($request, $grant, $buyer);
+            }
+
+            // 3. Otro comercio que el de la autorización.
+            $comercio_pedido = TestBuyerAccessHelper::comercio_de_la_request($request);
+            if (!is_null($comercio_pedido) && $comercio_pedido !== (int) $grant->owner_id) {
+                TestBuyerAccessHelper::auditar_sin_romper('otro_comercio', $grant, $buyer, 'comercio '.$comercio_pedido, $request);
+
+                return $this->responder(403, 'comprador_de_prueba_otro_comercio', 'La cuenta de prueba no sirve en esta tienda.');
             }
 
             $grant_usado = $grant;
