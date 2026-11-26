@@ -85,6 +85,8 @@ Route::get('/articles/search/{query}/{commerce_id}',
 // 🔴 Publica a proposito: es el punto de entrada del checkout de invitado. El controller ya NO
 // abre sesion de cuenta cuando el comprador tiene contraseña (era una toma de cuenta por email):
 // ver el docblock de BuyerController@login.
+Route::get('/buyer/checkout-captcha', 'BuyerController@checkoutCaptcha')->middleware('throttle:20,1');
+
 Route::post('/buyer', 'BuyerController@store')->middleware('throttle:20,1');
 
 // Checkout: prefill de dirección por email (ruta pública, throttled para mitigar email bombing)
@@ -175,10 +177,18 @@ Route::post('/mercado-pago/webhook',
 	'MercadoPagoController@webhook'
 );
 
-// Payway
-Route::post('/payway/token',
-	'PaywayController@getToken'
-);
+// Cobro con tarjeta adentro de la tienda con Mercado Pago (mision tienda-cobro-tarjeta, 24/11/2026).
+// `montos`: las opciones de cuotas calculadas por el servidor. `pagar`: cobra y, solo con el pago
+// aprobado, crea el pedido. Cada una con su propio cubo de throttle.
+Route::post('/mercado-pago/tarjeta/montos',
+	'MercadoPagoController@montos_de_tarjeta'
+)->middleware('throttle:30,1,tarjeta-montos');
+Route::post('/mercado-pago/tarjeta/pagar',
+	'OrderController@pagar_con_tarjeta'
+)->middleware('throttle:10,1,tarjeta-pagar');
+
+// (Se saco `POST /payway/token` el 24/11/2026: recibia numero de tarjeta, vencimiento y CVV crudos en el
+// body y nadie la usaba; Payway.vue tokeniza en el navegador y le pega a /payment-card-info.)
 
 // DeliveryZones
 Route::get('/delivery-zones/{commerce_id}',
@@ -412,6 +422,9 @@ Route::delete('/carts/{cart_id}',
 Route::delete('/carts/{cart_id}/items',
 	'CartController@remove_item'
 );
+Route::patch('/carts/{cart_id}/items',
+	'CartController@update_item'
+);
 Route::put('/carts/update-article-amount/{cart_id}',
 	'CartController@update_article_amount'
 );
@@ -423,7 +436,7 @@ Route::post('/payment-card-info',
 
 Route::post('/orders',
 	'OrderController@store'
-);
+)->middleware('throttle:20,1');
 
 /*
 | Estas tres devuelven 200 con payload vacio cuando no hay comprador, A PROPOSITO, y por eso NO

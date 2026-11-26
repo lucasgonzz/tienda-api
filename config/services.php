@@ -14,6 +14,16 @@ return [
     |
     */
 
+    // Desactivado sin claves por defecto. Activado incompleto bloquea pedidos invitados.
+    'turnstile' => [
+        'enabled' => env('TURNSTILE_ENABLED',
+            env('TURNSTILE_SITE_KEY', '') !== '' || env('TURNSTILE_SECRET_KEY', '') !== '' ? null : false),
+        'site_key' => env('TURNSTILE_SITE_KEY', ''),
+        'secret_key' => env('TURNSTILE_SECRET_KEY', ''),
+        'hostname' => env('TURNSTILE_HOSTNAME', ''),
+        'action' => env('TURNSTILE_ACTION', 'checkout'),
+    ],
+
     'mailgun' => [
         'domain' => env('MAILGUN_DOMAIN'),
         'secret' => env('MAILGUN_SECRET'),
@@ -54,6 +64,18 @@ return [
         'reintento_429'    => (bool) env('ZIPNOVA_REINTENTO_429', false),
         'guzzle_verify'    => env('ZIPNOVA_GUZZLE_VERIFY_SSL', true),
         'guzzle_ca_bundle' => env('ZIPNOVA_GUZZLE_CA_BUNDLE', ''),
+    ],
+
+    // Andreani directo, misión envios-andreani (25/11/2026): segunda opción de envío por correo, al lado de
+    // Zipnova. Sin credenciales a nivel instancia (cada comercio carga su número de cliente y contratos en el ERP).
+    // Mismo bloque que empresa-api (App\Services\Andreani\AndreaniClient), con el timeout más corto (5 s): acá cotiza un
+    // endpoint público y Andreani tarda o cae sin que eso pueda frenar la cotización de Zipnova.
+    'andreani' => [
+        'base_url'         => env('ANDREANI_BASE_URL', 'https://apis.andreani.com'),
+        // 5 s: con Andreani lento la ficha del producto espera como mucho una tarifa (ver AndreaniCotizadorService).
+        'timeout'          => (int) env('ANDREANI_TIMEOUT', 5),
+        'guzzle_verify'    => filter_var(env('ANDREANI_GUZZLE_VERIFY_SSL', true), FILTER_VALIDATE_BOOLEAN),
+        'guzzle_ca_bundle' => env('ANDREANI_GUZZLE_CA_BUNDLE', ''),
     ],
 
 ];
