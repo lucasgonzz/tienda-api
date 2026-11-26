@@ -183,13 +183,16 @@ class WorkerChildProcessEnvironmentTest extends TestCase
     }
 
     /**
-     * CA-H6 (no regresión): en serie, y con `without_databases`, el hijo sigue viendo la titular. Nada se exporta.
+     * CA-H6 (no regresión): en serie, y con `without_databases`, el hijo sigue viendo la base que ya tenía (la titular en serie). Nada
+     * se exporta.
      *
      * @return void
      */
     public function test_serial_run_and_without_databases_keep_the_slot_for_children()
     {
-        $slot = $this->slot_database_of_this_run();
+        // En serie es la titular; dentro de un worker real es la base de ese worker, que ya exportó el ruteo propio del test: lo que se
+        // exige es que la simulación de serie / without_databases no cambie NADA.
+        $slot = (string) getenv('DB_DATABASE');
         $before = getenv();
 
         $this->run_setup_callbacks('97', false, false);
@@ -280,6 +283,27 @@ class WorkerChildProcessEnvironmentTest extends TestCase
             \Illuminate\Support\Facades\Facade::setFacadeApplication($this->app);
             $next->flush();
         }
+    }
+
+    /**
+     * CA-H10: restaurar es incondicional. Si entre el ruteo y el `tearDown` alguien dejó otro valor en `DB_DATABASE` (el de su propio
+     * worker, por ejemplo), igual se vuelve al original: de lo contrario el test siguiente del mismo worker lo tomaría como "original".
+     *
+     * @return void
+     */
+    public function test_restore_returns_to_the_original_even_if_the_variable_was_changed_in_between()
+    {
+        $slot = $this->slot_database_of_this_run();
+
+        putenv('DB_DATABASE=' . $slot);
+        $this->run_setup_callbacks('97', true, false);
+        $this->assertSame($slot . '_test_97', getenv('DB_DATABASE'), 'Primero tiene que estar exportada la base del worker.');
+
+        putenv('DB_DATABASE=' . $slot . '_test_5');
+        $this->run_teardown_callbacks('97');
+
+        $this->assertSame($slot, getenv('DB_DATABASE'));
+        $this->assertSame($slot, $this->child_process_view()['config']);
     }
 
     /**
