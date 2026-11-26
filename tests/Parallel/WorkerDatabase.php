@@ -216,6 +216,14 @@ class WorkerDatabase implements Extension
      * la base del worker se exporta TAMBIÉN al entorno (`export_database_to_environment()`), aunque Laravel ya hubiera cambiado la
      * configuración (clases con `DatabaseTransactions`). No lo "simplifiques" a sólo `config()`.
      *
+     * Límites conocidos de esa exportación (documentados, no cubiertos):
+     * - Sólo es `putenv()`. Un hijo cuyo entorno sale de `getenv()` o de `proc_open` con entorno `null` la ve. Un `Symfony\Component\Process\Process`
+     *   sin entorno explícito arma el suyo priorizando `$_ENV`/`$_SERVER`, que acá no se tocan a propósito, y por eso hereda la titular: ese test
+     *   tiene que pasarle `DB_DATABASE` en el entorno del proceso.
+     * - Si en mitad de un test se vuelve a arrancar la aplicación (`refreshApplication()` / `createApplication()`), `restore_environment()` devuelve
+     *   el entorno a la titular y no se vuelve a rutear hasta el test siguiente: lo que se lance después de eso en ese mismo test no ve la base
+     *   del worker.
+     *
      * @return void
      *
      * @throws RuntimeException Si la titular configurada no es una titular de slot.

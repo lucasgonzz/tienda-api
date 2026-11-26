@@ -195,15 +195,13 @@ class WorkerChildProcessEnvironmentTest extends TestCase
     }
 
     /**
-     * CA-H6 (no regresión): en serie, y con `without_databases`, el hijo sigue viendo la base que ya tenía (la titular en serie). Nada
-     * se exporta.
+     * CA-H6 (no regresión): en serie, y con `without_databases`, el hijo sigue viendo la titular. Nada se exporta.
      *
      * @return void
      */
     public function test_serial_run_and_without_databases_keep_the_slot_for_children()
     {
-        // Lo que se exige es que la simulación de serie / without_databases no cambie NADA respecto de lo que había.
-        $slot = (string) getenv('DB_DATABASE');
+        $slot = $this->slot_database_of_this_run();
         $before = getenv();
 
         $this->run_setup_callbacks('97', false, false);
