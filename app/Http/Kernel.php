@@ -34,6 +34,7 @@ class Kernel extends HttpKernel
             \App\Http\Middleware\EncryptCookies::class,
             \Illuminate\Cookie\Middleware\AddQueuedCookiesToResponse::class,
             \Illuminate\Session\Middleware\StartSession::class,
+            \App\Http\Middleware\TestBuyerGuard::class, // misión tiendas-comprador-prueba: corte por request del comprador de prueba
             // \Illuminate\Session\Middleware\AuthenticateSession::class,
             \Illuminate\View\Middleware\ShareErrorsFromSession::class,
             \App\Http\Middleware\VerifyCsrfToken::class,
@@ -47,6 +48,7 @@ class Kernel extends HttpKernel
             // Misión aviso-actualizacion-sistema: mientras empresa-api actualiza el sistema del comercio, la
             // tienda contesta la marca 503 `sistema_actualizando`. Va al final, ya con la sesión del comprador
             // iniciada, para poder resolver el comercio por `Buyer.user_id` cuando la ruta no trae `commerce_id`.
+            \App\Http\Middleware\TestBuyerGuard::class, // misión tiendas-comprador-prueba: va antes de TiendaActualizando
             \App\Http\Middleware\TiendaActualizando::class,
         ],
     ];
