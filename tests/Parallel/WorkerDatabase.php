@@ -70,7 +70,7 @@ class WorkerDatabase implements Extension
     private static $original_environment = [];
 
     /**
-     * Valor que el ruteo dejó en cada variable de entorno exportada: sirve para restaurar sólo lo que sigue siendo nuestro.
+     * Valor que el ruteo dejó en cada variable de entorno exportada (el último). Sólo informativo: la restauración es incondicional.
      *
      * @var array<string, string>
      */
@@ -303,7 +303,10 @@ class WorkerDatabase implements Extension
 
     /**
      * Devuelve el entorno a como estaba antes del ruteo: las variables exportadas vuelven a su valor original (o se borran si no existían).
-     * Sólo se restaura lo que sigue valiendo lo que el ruteo dejó: si un test cambió la variable por su cuenta, no se le pisa.
+     *
+     * 🔴 Es incondicional a propósito: durante un test la base del proceso es del ruteo, no del test. Si sólo se restaurara cuando la
+     * variable sigue valiendo lo exportado, un test (o un tearDown) que dejara otro valor —incluso el de su propio worker— lo arrastraría
+     * al test siguiente de ese worker, que lo tomaría como "original".
      *
      * Es idempotente y no hace nada si no hay nada exportado (serie, `without_databases`, proceso principal). La llama el callback de
      * `tearDown` y `Tests\CreatesApplication::createApplication()` (antes de cada arranque), así que ninguna aplicación nueva ni ningún hijo
@@ -314,10 +317,6 @@ class WorkerDatabase implements Extension
     public static function restore_environment(): void
     {
         foreach (self::$original_environment as $name => $original) {
-            if (getenv($name) !== (self::$exported_environment[$name] ?? null)) {
-                continue;
-            }
-
             putenv($original === false ? $name : $name . '=' . $original);
         }
 
