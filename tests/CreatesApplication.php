@@ -4,6 +4,7 @@ namespace Tests;
 
 use Illuminate\Contracts\Console\Kernel;
 use Tests\Fakes\EntornoSinCredenciales;
+use Tests\Parallel\WorkerDatabase;
 
 trait CreatesApplication
 {
@@ -19,11 +20,19 @@ trait CreatesApplication
      */
     public function createApplication()
     {
+        // 🔴 Si el test anterior dejó exportada la base de su worker al entorno (`WorkerDatabase::route_test_case()`) y su `tearDown` no
+        // llegó a restaurarla, se restaura ANTES de arrancar: ninguna aplicación ni proceso hijo hereda la base del test anterior.
+        WorkerDatabase::restore_environment();
+
         EntornoSinCredenciales::aplicar();
 
         $app = require __DIR__.'/../bootstrap/app.php';
 
         $app->make(Kernel::class)->bootstrap();
+
+        // 🔴 En paralelo, TODO test (tenga o no trait de base) corre en la base de su worker, no en la titular compartida.
+        // Se registra en cada aplicación porque hay una por test. En serie el callback no corre. Ver `WorkerDatabase`.
+        WorkerDatabase::register();
 
         return $app;
     }
