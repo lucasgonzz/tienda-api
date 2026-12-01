@@ -30,6 +30,10 @@ Route::get('/platelets/{commerce_id}',
 	'PlateletController@index'
 );
 
+// Selector público de compatibilidad con el catálogo del comercio.
+Route::get('/vehicle-compatibility/{commerce_id}', 'VehicleCompatibilityController@options')->whereNumber('commerce_id');
+Route::post('/vehicle-compatibility/{commerce_id}/plate', 'VehicleCompatibilityController@plate')->whereNumber('commerce_id');
+
 // Commerce
 Route::get('/commerce/reserva-stock-capability/{commerce_id}', 'CommerceController@reservaStockCapability')->where('commerce_id', '[0-9]+');
 Route::get('/commerce/{commerce_id}',

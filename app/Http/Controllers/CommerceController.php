@@ -4,7 +4,9 @@ namespace App\Http\Controllers;
 
 use App\Http\Controllers\Helpers\ConsultaStockHelper;
 use App\Http\Controllers\Helpers\DireccionesEsquemaHelper;
+use App\Http\Controllers\Helpers\VehicleCompatibilityHelper;
 use App\Services\Envios\CotizadorDeEnviosService;
+use App\Services\Vehicles\PlateLookup;
 use App\User;
 use App\Workday;
 use Illuminate\Http\Request;
@@ -126,6 +128,10 @@ class CommerceController extends Controller
             // tiene `buyer_addresses` y la foto de la direccion en carritos y pedidos; con `false` el
             // SPA usa el checkout de siempre, campo por campo.
             $publico['direcciones_de_envio'] = DireccionesEsquemaHelper::disponible();
+
+            // Las dos capacidades son aditivas y una base sin esquema las devuelve apagadas.
+            $publico['vehicle_compatibility'] = VehicleCompatibilityHelper::enabled($commerce);
+            $publico['vehicle_plate_lookup'] = $publico['vehicle_compatibility'] && PlateLookup::configured();
         }
 
         return response()->json(['commerce' => $publico], 200);
