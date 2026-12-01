@@ -6,6 +6,8 @@ use App\Http\Controllers\Helpers\CatalogoPorListaHelper;
 use App\Http\Controllers\Helpers\ContextoDeComercio;
 use App\Http\Controllers\Helpers\VehicleCompatibilityHelper;
 use App\Services\Vehicles\PlateLookup;
+use Illuminate\Cache\ArrayStore;
+use Illuminate\Cache\NullStore;
 use Illuminate\Cache\RateLimiter;
 use Illuminate\Contracts\Cache\LockProvider;
 use Illuminate\Contracts\Cache\LockTimeoutException;
@@ -88,8 +90,11 @@ final class VehicleCompatibilityController extends Controller
     {
         // El contador y el candado tienen que usar el mismo almacén en todos los workers.
         $cache = Cache::store(config('cache.limiter'));
-        if (!$cache->getStore() instanceof LockProvider) {
-            $cache = Cache::store('file');
+        $store = $cache->getStore();
+        if (!($store instanceof LockProvider) || $store instanceof ArrayStore || $store instanceof NullStore) {
+            // El almacén file de recuperación ya existe para topes que deben sobrevivir a cada proceso.
+            $cache = Cache::store('password_reset');
+            $store = $cache->getStore();
         }
 
         $rate_key = 'vehicle-plate-ip:'.hash('sha256', (string) $request->ip());
@@ -98,7 +103,7 @@ final class VehicleCompatibilityController extends Controller
 
         // Proteger la lectura y la escritura juntas. FileStore no incrementa de forma atómica.
         // El candado se libera antes de consultar al proveedor, aunque éste llegue a fallar.
-        $retry_after = $cache->getStore()->lock($rate_key.':admission', 5)->get(function () use ($limiter, $rate_key, $limit) {
+        $retry_after = $store->lock($rate_key.':admission', 5)->get(function () use ($limiter, $rate_key, $limit) {
             if ($limiter->tooManyAttempts($rate_key, $limit)) {
                 return max(1, $limiter->availableIn($rate_key));
             }

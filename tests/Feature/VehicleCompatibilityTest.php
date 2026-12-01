@@ -12,13 +12,14 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
+use Tests\Concerns\ConCachePersistenteDeRecuperacion;
 use Tests\Feature\CatalogoPorLista\ArmaCatalogoPorLista;
 use Tests\TestCase;
 
 /** Contrato de lectura contra el catálogo que escribe empresa-api. */
 class VehicleCompatibilityTest extends TestCase
 {
-    use ArmaCatalogoPorLista, DatabaseTransactions;
+    use ArmaCatalogoPorLista, ConCachePersistenteDeRecuperacion, DatabaseTransactions;
 
     /** La tienda común conserva sus listados, incluso si recibe un filtro vehicular. */
     public function test_disabled_shop_ignores_vehicle_arguments(): void
@@ -204,6 +205,30 @@ class VehicleCompatibilityTest extends TestCase
         }
     }
 
+    /** Tanto array como null deben conservar el límite al reconstruir los almacenes. */
+    public function test_plate_limits_survive_volatile_cache_stores(): void
+    {
+        $shop = $this->comercioConTienda();
+        $this->enableVehicles($shop);
+        $this->configureProvider();
+        config(['vehicle_compatibility.plate_requests_per_minute' => 1]);
+        Http::fake(['https://api.clasific.ar/v2/vehicles/*' => Http::response(['success' => true, 'found' => false])]);
+        $url = "/api/vehicle-compatibility/{$shop->id}/plate";
+
+        foreach (['array' => 20, 'null' => 30] as $store => $suffix) {
+            config(['cache.limiter' => $store]);
+            $this->withServerVariables(['REMOTE_ADDR' => "192.0.2.$suffix"]);
+            $this->postJson($url, ['plate' => "ZZ0{$suffix}ZZ"])->assertNotFound();
+
+            // Emular otro proceso sin el estado en memoria de la solicitud anterior.
+            Cache::forgetDriver($store);
+            Cache::forgetDriver('password_reset');
+            $this->postJson($url, ['plate' => 'ZZ099ZZ'])->assertStatus(429)->assertHeader('Retry-After');
+        }
+
+        Http::assertSentCount(2);
+    }
+
     /** Asocia la extensión al comercio ficticio mediante el pivote real. */
     private function enableVehicles(User $shop): void
     {
@@ -254,6 +279,8 @@ class VehicleCompatibilityTest extends TestCase
     /** Habilita el adaptador sólo con credenciales ficticias y un almacén por prueba. */
     private function configureProvider(): void
     {
+        // Cada escenario aísla el almacenamiento persistente de los topes.
+        $this->preparar_cache_recuperacion();
         config([
             'vehicle_compatibility.plate_provider' => 'clasificar',
             'vehicle_compatibility.clasificar_api_key' => 'clave-de-fixture',
