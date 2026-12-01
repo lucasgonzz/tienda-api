@@ -12,6 +12,7 @@ use App\Http\Controllers\Helpers\HomeHelper;
 use App\Http\Controllers\Helpers\SegmentoDeFichaHelper;
 use App\Http\Controllers\Helpers\RecomendacionesHelper;
 use App\Http\Controllers\Helpers\TagHelper;
+use App\Http\Controllers\Helpers\VehicleCompatibilityHelper;
 use App\Http\Controllers\LastSearchController;
 use App\PromocionVinoteca;
 use App\Question;
@@ -374,11 +375,16 @@ class ArticleController extends Controller {
                 });
         }
 
+        // La búsqueda inmediata y el listado de resultados comparten este filtro.
+        $selection = VehicleCompatibilityHelper::selection(request(), $commerce_id);
+        VehicleCompatibilityHelper::apply($articles, $commerce_id, $selection);
         $articles = $articles->checkOnline()
                             ->checkStock()
                             ->withAll()
                             ->paginate(12);
-
+        if ($selection !== null) {
+            $articles->appends(request()->only(['vehicle_model_id', 'vehicle_year']));
+        }
 
         // $articles = ArticleHelper::setFavorites($articles);
         $articles = ArticleHelper::checkPriceTypes($articles);
