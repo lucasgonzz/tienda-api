@@ -7,8 +7,11 @@ use App\ExtencionEmpresa;
 use App\User;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Str;
 use Tests\Feature\CatalogoPorLista\ArmaCatalogoPorLista;
 use Tests\TestCase;
 
@@ -161,6 +164,44 @@ class VehicleCompatibilityTest extends TestCase
         $this->postJson($url, ['plate' => 'ZZ012ZZ'])->assertNotFound();
         $this->postJson($url, ['plate' => 'ZZ013ZZ'])->assertStatus(429)->assertHeader('Retry-After');
         Http::assertSentCount(2);
+    }
+
+    /** Con FileStore, otra admisión de la misma IP recibe 429 hasta que se libera el candado. */
+    public function test_plate_admission_serializes_requests_on_file_cache(): void
+    {
+        $shop = $this->comercioConTienda();
+        $this->enableVehicles($shop);
+        $this->configureProvider();
+        $directory = storage_path('framework/testing/vehicle-admission-'.Str::uuid());
+        config([
+            'cache.limiter' => 'plate_admission_test',
+            'cache.stores.plate_admission_test' => ['driver' => 'file', 'path' => $directory],
+            'vehicle_compatibility.plate_requests_per_minute' => 1,
+        ]);
+        $ip = '192.0.2.10';
+        $this->withServerVariables(['REMOTE_ADDR' => $ip]);
+        $rate_key = 'vehicle-plate-ip:'.hash('sha256', $ip).':admission';
+        $store = Cache::store('plate_admission_test')->getStore();
+        $lock = $store->lock($rate_key, 30);
+        $url = "/api/vehicle-compatibility/{$shop->id}/plate";
+        Http::fake(['https://api.clasific.ar/v2/vehicles/*' => function () use ($store, $rate_key) {
+            $this->assertTrue($store->lock($rate_key, 5)->get(fn () => true));
+            return Http::response(['success' => true, 'found' => false]);
+        }]);
+
+        try {
+            $this->assertTrue($lock->get());
+            $this->postJson($url, ['plate' => 'ZZ021ZZ'])->assertStatus(429)->assertHeader('Retry-After', '1');
+            Http::assertNothingSent();
+            $lock->release();
+
+            $this->postJson($url, ['plate' => 'ZZ022ZZ'])->assertNotFound();
+            $this->postJson($url, ['plate' => 'ZZ023ZZ'])->assertStatus(429)->assertHeader('Retry-After');
+            Http::assertSentCount(1);
+        } finally {
+            $lock->release();
+            File::deleteDirectory($directory);
+        }
     }
 
     /** Asocia la extensión al comercio ficticio mediante el pivote real. */

@@ -6,10 +6,12 @@ use App\Http\Controllers\Helpers\CatalogoPorListaHelper;
 use App\Http\Controllers\Helpers\ContextoDeComercio;
 use App\Http\Controllers\Helpers\VehicleCompatibilityHelper;
 use App\Services\Vehicles\PlateLookup;
+use Illuminate\Cache\RateLimiter;
+use Illuminate\Contracts\Cache\LockProvider;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Validator;
 use RuntimeException;
 
@@ -60,14 +62,11 @@ final class VehicleCompatibilityController extends Controller
             return response()->json(['message' => 'Ingresá una patente válida o elegí tu vehículo manualmente.'], 422);
         }
 
-        // Contar por IP y antes de cualquier llamada al proveedor, incluso si éste falla.
-        $rate_key = 'vehicle-plate-ip:'.hash('sha256', (string) $request->ip());
-        $limit = max(1, (int) config('vehicle_compatibility.plate_requests_per_minute'));
-        if (RateLimiter::tooManyAttempts($rate_key, $limit)) {
-            return response()->json(['message' => 'Hiciste demasiadas búsquedas. Esperá un minuto o elegí tu vehículo manualmente.'], 429)
-                ->header('Retry-After', RateLimiter::availableIn($rate_key));
+        $retry_after = $this->plateRetryAfter($request);
+        if ($retry_after > 0) {
+            return response()->json(['message' => 'Hiciste demasiadas búsquedas. Volvé a intentar más tarde o elegí tu vehículo manualmente.'], 429)
+                ->header('Retry-After', $retry_after);
         }
-        RateLimiter::hit($rate_key, 60);
 
         try {
             $identity = $lookup->lookup($plate);
@@ -82,5 +81,32 @@ final class VehicleCompatibilityController extends Controller
         }
 
         return response()->json(['vehicle' => $vehicle]);
+    }
+
+    /** Registra un intento por IP o devuelve los segundos que debe esperar el comprador. */
+    private function plateRetryAfter(Request $request): int
+    {
+        // El contador y el candado tienen que usar el mismo almacén en todos los workers.
+        $cache = Cache::store(config('cache.limiter'));
+        if (!$cache->getStore() instanceof LockProvider) {
+            $cache = Cache::store('file');
+        }
+
+        $rate_key = 'vehicle-plate-ip:'.hash('sha256', (string) $request->ip());
+        $limit = max(1, (int) config('vehicle_compatibility.plate_requests_per_minute'));
+        $limiter = new RateLimiter($cache);
+
+        // Proteger la lectura y la escritura juntas. FileStore no incrementa de forma atómica.
+        // El candado se libera antes de consultar al proveedor, aunque éste llegue a fallar.
+        $retry_after = $cache->getStore()->lock($rate_key.':admission', 5)->get(function () use ($limiter, $rate_key, $limit) {
+            if ($limiter->tooManyAttempts($rate_key, $limit)) {
+                return max(1, $limiter->availableIn($rate_key));
+            }
+
+            $limiter->hit($rate_key, 60);
+            return 0;
+        });
+
+        return $retry_after === false ? 1 : $retry_after;
     }
 }
