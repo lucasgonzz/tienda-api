@@ -166,10 +166,11 @@ class VehicleCompatibilityTest extends TestCase
     /** Asocia la extensión al comercio ficticio mediante el pivote real. */
     private function enableVehicles(User $shop): void
     {
-        $extension = ExtencionEmpresa::firstOrCreate(
-            ['slug' => 'compatibilidad_vehiculos'],
-            ['name' => 'Compatibilidad de vehículos'],
-        );
+        $extension = ExtencionEmpresa::where('slug', 'compatibilidad_vehiculos')->first()
+            ?? ExtencionEmpresa::forceCreate([
+                'slug' => 'compatibilidad_vehiculos',
+                'name' => 'Compatibilidad de vehículos',
+            ]);
         $shop->extencions()->syncWithoutDetaching([$extension->id]);
     }
 
