@@ -287,6 +287,17 @@ class TarjetaMercadoPagoHelper
             return self::usar_pago_previo($previo, $cart, $opciones, $opcion, $payment_method, $access_token);
         }
 
+        // f0. Tarjeta unificada: la etiqueta informativa del Brick (`tarjeta.payment_type_id`) nunca es autoridad, pero una
+        // etiqueta que no es credito con mas de 1 cuota es una incoherencia: se rechaza ANTES de cobrar. Va despues de
+        // la conciliacion para no trabar el reintento de un pago que ya estaba aprobado.
+        if ($cuotas > 1 && self::es_tarjeta_unificada($cart->user_id, $payment_method)) {
+            $etiqueta = $request->input('tarjeta.payment_type_id');
+
+            if (!is_null($etiqueta) && $etiqueta !== 'credit_card') {
+                return self::error('cuotas_con_tarjeta_no_credito', 'Las cuotas sólo están disponibles con tarjeta de crédito. Elegí 1 pago o pagá con otra tarjeta.', 422);
+            }
+        }
+
         // f. En cuotas, Mercado Pago no le puede sumar SU interes al comprador.
         if ($cuotas > 1) {
             $sin_interes = self::cuotas_sin_interes($request, $access_token, $opcion['total'], $cuotas);
@@ -817,6 +828,29 @@ class TarjetaMercadoPagoHelper
     }
 
     /**
+     * True si esta fila es la UNICA fila de tarjeta cobrable (con access_token) del comercio: es la misma regla con la
+     * que `GET /api/payment-methods` publica `tarjeta_unificada`.
+     *
+     * @param int $commerce_id Comercio (owner).
+     * @param \App\PaymentMethod $payment_method
+     * @return bool
+     */
+    private static function es_tarjeta_unificada($commerce_id, PaymentMethod $payment_method)
+    {
+        $cobrables = PaymentMethod::where('user_id', $commerce_id)->with('type')->get()->filter(function ($fila) use ($commerce_id) {
+            if (!self::es_tarjeta($fila)) {
+                return false;
+            }
+
+            $credenciales = MercadoPagoCredentialsHelper::credentials_for_payment_method($commerce_id, $fila);
+
+            return !empty($credenciales['access_token']);
+        });
+
+        return $cobrables->count() === 1 && (int) $cobrables->first()->id === (int) $payment_method->id;
+    }
+
+    /**
      * Verifica con Mercado Pago que la tarjeta tenga ESA cantidad de cuotas SIN interes para el comprador.
      *
      * @param Request $request Aporta `tarjeta.payment_method_id` y `tarjeta.issuer_id`.
@@ -849,6 +883,12 @@ class TarjetaMercadoPagoHelper
         $medios = $respuesta->json();
 
         foreach (is_array($medios) ? $medios : [] as $medio) {
+            // Un medio con tipo explicito que no es credito (debito, prepaga) no autoriza cuotas. Sin tipo (respuestas
+            // antiguas) sigue valiendo como siempre.
+            if (is_array($medio) && isset($medio['payment_type_id']) && $medio['payment_type_id'] !== 'credit_card') {
+                continue;
+            }
+
             foreach (isset($medio['payer_costs']) && is_array($medio['payer_costs']) ? $medio['payer_costs'] : [] as $costo) {
                 if (isset($costo['installments']) && (int) $costo['installments'] === (int) $cuotas
                     && isset($costo['installment_rate']) && (float) $costo['installment_rate'] == 0.0) {
