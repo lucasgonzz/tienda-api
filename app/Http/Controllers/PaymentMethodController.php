@@ -59,7 +59,7 @@ class PaymentMethodController extends Controller
 
         // La credencial de CADA fila es la misma con la que `TarjetaMercadoPagoHelper::cobrar()` cobra:
         // la del conector si esta conectado; si no, la propia de la fila; si no, la del comercio.
-        return $payment_methods->filter(function ($payment_method) use ($commerce_id) {
+        $publicadas = $payment_methods->filter(function ($payment_method) use ($commerce_id) {
             if (!TarjetaMercadoPagoHelper::es_tarjeta($payment_method)) {
                 return true;
             }
@@ -74,6 +74,19 @@ class PaymentMethodController extends Controller
 
             return true;
         })->values();
+
+        // Tarjeta unificada (mision `tienda-tarjeta-unificada`): con UNA unica fila de tarjeta habilitada (la que
+        // quedo despues de filtrar por credencial) se marca `tarjeta_unificada: true`. Con varias no se marca ninguna
+        // y todo queda como antes. Misma fila, mismo id/name/backend: solo se suma el marcador.
+        $tarjetas = $publicadas->filter(function ($payment_method) {
+            return TarjetaMercadoPagoHelper::es_tarjeta($payment_method);
+        });
+
+        if ($tarjetas->count() === 1) {
+            $tarjetas->first()->tarjeta_unificada = true;
+        }
+
+        return $publicadas;
     }
 
     /**
