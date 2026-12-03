@@ -9,7 +9,7 @@ use Illuminate\Validation\ValidationException;
  * Reglas opcionales del registro público de compradores (AuthController@register).
  *
  * Ticket de soporte #201: cada comercio puede pedir que el comprador escriba la contraseña
- * dos veces al crear su cuenta. La opción vive en `online_configurations.confirmar_password_al_registrarse`
+ * dos veces al crear su cuenta. La opción vive en `online_configurations.repetir_contrasena_al_registrarse`
  * (columna que crea empresa-api; tienda-api no tiene migraciones) y viene apagada.
  */
 class RegistroDeCompradorHelper
@@ -46,7 +46,7 @@ class RegistroDeCompradorHelper
         }
 
         // Atributo ausente (columna inexistente) o null = apagada.
-        $valor = $configuration->getAttribute('confirmar_password_al_registrarse');
+        $valor = $configuration->getAttribute('repetir_contrasena_al_registrarse');
 
         return (int) ($valor ?? 0) === 1;
     }
