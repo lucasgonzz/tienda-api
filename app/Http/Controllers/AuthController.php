@@ -150,6 +150,14 @@ class AuthController extends Controller
             'address.string' => 'Revisá la dirección: debe ser un texto.',
             'address.max' => 'La dirección no puede superar los 128 caracteres.',
         ]);
+        // Ticket #201: si el comercio activó «confirmar contraseña al registrarse», se exige
+        // `password_confirmation` igual a `password` ANTES de crear la cuenta. Apagada (por defecto,
+        // o sin la columna en la base) el registro es el de siempre. No se usa la regla `confirmed`
+        // de Laravel: pondría el error en `password`, con texto en inglés si faltan las traducciones,
+        // y obligaría a mezclar una regla condicional con las de siempre. Sin `use`: nombre completo.
+        if (\App\Http\Controllers\Helpers\RegistroDeCompradorHelper::exige_confirmar_password($request->commerce_id)) {
+            \App\Http\Controllers\Helpers\RegistroDeCompradorHelper::validar_confirmacion_de_password($request);
+        }
         if (strlen($this->getNumber($request->phone)) > 128) {
             throw ValidationException::withMessages(['phone' => 'El teléfono es demasiado largo. Revisá los datos ingresados.']);
         }
