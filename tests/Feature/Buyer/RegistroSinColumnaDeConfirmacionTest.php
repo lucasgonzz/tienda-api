@@ -11,7 +11,7 @@ use Tests\TestCase;
 
 /**
  * CA10 (ticket #201): tienda nueva contra una base de empresa todavía sin la columna
- * `online_configurations.confirmar_password_al_registrarse`. El registro debe funcionar como
+ * `online_configurations.repetir_contrasena_al_registrarse`. El registro debe funcionar como
  * con la opción apagada, sin error 500.
  *
  * Esconde la columna con RENAME (DDL, commit implícito: va fuera de toda transacción) y la
@@ -20,10 +20,10 @@ use Tests\TestCase;
 class RegistroSinColumnaDeConfirmacionTest extends TestCase
 {
     /** Nombre real de la columna de la opción. */
-    const COLUMNA = 'confirmar_password_al_registrarse';
+    const COLUMNA = 'repetir_contrasena_al_registrarse';
 
     /** Nombre temporal mientras está escondida. */
-    const ESCONDIDA = 'confirmar_password_al_registrarse_oculta_t201';
+    const ESCONDIDA = 'repetir_contrasena_al_registrarse_oculta_t201';
 
     /** Restaura por si una corrida anterior murió a mitad. */
     protected function setUp(): void

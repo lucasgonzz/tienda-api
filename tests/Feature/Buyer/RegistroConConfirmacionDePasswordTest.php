@@ -10,7 +10,7 @@ use Illuminate\Support\Str;
 use Tests\TestCase;
 
 /**
- * Ticket de soporte #201: opción por comercio «confirmar_password_al_registrarse».
+ * Ticket de soporte #201: opción por comercio «repetir_contrasena_al_registrarse».
  * Apagada (por defecto) el registro es el de siempre; prendida exige repetir la contraseña
  * y no crea la cuenta si falta o difiere. Cubre CA5 a CA9 y CA11 del plan.
  */
@@ -34,7 +34,7 @@ class RegistroConConfirmacionDePasswordTest extends TestCase
         if ($opcion !== null) {
             DB::table('online_configurations')->insert([
                 'user_id' => $comercio->id,
-                'confirmar_password_al_registrarse' => $opcion,
+                'repetir_contrasena_al_registrarse' => $opcion,
                 'created_at' => now(),
                 'updated_at' => now(),
             ]);
