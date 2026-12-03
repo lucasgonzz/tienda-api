@@ -66,6 +66,10 @@ class SerializacionDeSecretosTest extends TestCase
         // Booleanos de "esta conectado", sin valor de credencial.
         'mp_enabled',
         'zippin_enabled',
+        // Ticket #201: booleano de configuracion publica (0/1). tienda-spa lo lee de
+        // commerce.online_configuration para decidir si muestra el campo "Confirmar contrasena" en
+        // el registro. Matchea /password/ por el nombre, pero no es una credencial.
+        'confirmar_password_al_registrarse',
     ];
 
     /**
