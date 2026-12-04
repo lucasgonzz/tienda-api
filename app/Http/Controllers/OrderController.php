@@ -253,6 +253,23 @@ class OrderController extends Controller
             return response()->json(['codigo' => 'carrito', 'message' => 'No encontramos tu carrito.'], 422);
         }
 
+        /*
+         * Pedido sobre un carrito que ya no existe (mision soporte-t179-m56): por ejemplo uno que otra
+         * pestana reemplazo, o uno que se borro despues de enviarlo. Antes se respondia `200` vacio y
+         * el SPA lo tomaba como pedido enviado (iba a "Gracias" sin pedido). Ahora es un 422 con
+         * `codigo: carrito` y un mensaje claro, igual que el cobro con tarjeta de arriba.
+         *
+         * Solo si el request trae un `cart_id` real (entero positivo): un request sin carrito
+         * (`cart_id` ausente o 0) sigue respondiendo 200 vacio, que es lo que fija
+         * PedidoDevuelveOrderIdTest::test_el_reintento_de_mercado_pago_sigue_devolviendo_200_sin_cuerpo.
+         */
+        if (!$cart && is_numeric($request->cart_id) && (int) $request->cart_id > 0) {
+            return response()->json([
+                'codigo'  => 'carrito',
+                'message' => 'No encontramos tu carrito. Revisalo y volvé a enviar el pedido.',
+            ], 422);
+        }
+
         if ($cart) {
             if (!CartOwnershipHelper::puede($cart)) {
                 Log::warning('OrderController@store: se intento crear un pedido con un carrito ajeno', [
