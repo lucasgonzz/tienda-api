@@ -159,7 +159,20 @@ class CopiasDelCarritoTest extends TestCase
 
         switch ($caso) {
             case 'a':
-                DB::table('carts')->where('id', $objetivo)->update(['buyer_id' => $this->comprador_del_comercio($this->comercio)->id]);
+                // Un carrito de OTRO comprador que esta sesion nunca creo (no esta en `carritos_propios`):
+                // se arma aparte, copiando las lineas del que acaba de guardar el vendedor.
+                $ajeno = Cart::create([
+                    'buyer_id' => $this->comprador_del_comercio($this->comercio)->id,
+                    'user_id'  => $this->comercio->id,
+                    'total'    => 0,
+                ]);
+                foreach (DB::table('article_cart')->where('cart_id', $objetivo)->get() as $linea) {
+                    $datos = (array) $linea;
+                    unset($datos['id']);
+                    $datos['cart_id'] = $ajeno->id;
+                    DB::table('article_cart')->insert($datos);
+                }
+                $objetivo = $ajeno->id;
                 break;
             case 'b':
                 DB::table('carts')->where('id', $objetivo)->update(['order_id' => 987654]);
