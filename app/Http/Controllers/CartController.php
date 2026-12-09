@@ -9,6 +9,7 @@ use App\Http\Controllers\Helpers\ArticleHelper;
 use App\Http\Controllers\Helpers\CartHelper;
 use App\Http\Controllers\Helpers\CartOwnershipHelper;
 use App\Http\Controllers\Helpers\CartStockNoticeHelper;
+use App\Http\Controllers\Helpers\CarritoReemplazadoHelper;
 use App\Http\Controllers\Helpers\ComboEsquemaHelper;
 use App\Http\Controllers\Helpers\ConsultaStockHelper;
 use App\Http\Controllers\Helpers\ReservaStockWebHelper;
@@ -122,9 +123,23 @@ class CartController extends Controller
         return response()->json(['cart' => $cart], 200);
     }
 
+    /**
+     * Guarda un carrito nuevo.
+     *
+     * Campo opcional `reemplaza_cart_id` (mision soporte-t179-m56): el id del carrito que el SPA
+     * estaba editando y que este nuevo reemplaza (el reinicio del checkout al elegir el cliente suelta
+     * el id y el guardado siguiente crea una copia). Solo cuando viene el campo el guardado y el
+     * descarte del viejo van en una transaccion; sin el campo el camino es el de siempre. La respuesta
+     * no cambia y el campo nunca produce un error: ver CarritoReemplazadoHelper.
+     *
+     * @param  \Illuminate\Http\Request  $request
+     * @return \Illuminate\Http\JsonResponse
+     */
     function store(Request $request) {
         $configuracion = ContextoDeComercio::comercio($request->commerce_id)?->online_configuration;
-        if (ConsultaStockHelper::activa($configuracion)) {
+        // Hay carrito a reemplazar solo si el campo vino con algun valor (null o vacio = como antes).
+        $con_reemplazo = $request->filled('reemplaza_cart_id');
+        if ($con_reemplazo || ConsultaStockHelper::activa($configuracion)) {
             return DB::transaction(fn () => $this->guardar_carrito_nuevo($request));
         }
         return $this->guardar_carrito_nuevo($request);
@@ -194,6 +209,10 @@ class CartController extends Controller
         // Queda registrado como propio de esta sesion. Es lo unico que ata un carrito de invitado
         // a quien lo creo: no tiene buyer_id con el cual acotarlo.
         CartOwnershipHelper::registrar($cart->id);
+
+        // Si el SPA avisa cual era el carrito que este reemplaza, se descarta (solo si es del mismo
+        // comprador y comercio, sin pedido ni pago). Sin el campo no hace nada.
+        CarritoReemplazadoHelper::descartar($cart, $request->input('reemplaza_cart_id'));
 
     	$cart = CartHelper::getFullModel($cart->id);
 

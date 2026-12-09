@@ -5,7 +5,8 @@
 require __DIR__.'/../../vendor/autoload.php';
 
 $entrada = json_decode(stream_get_contents(STDIN), true, 512, JSON_THROW_ON_ERROR);
-if (!preg_match('/^tienda_testing_s[0-9]+$/', $entrada['database'] ?? '')) {
+// En serie sólo una titular de slot; en un worker de paralelo sólo exactamente <titular>_test_<TEST_TOKEN> (igualdad exacta, no una regex más ancha).
+if (!\Tests\Parallel\WorkerDatabase::is_allowed_in_subprocess((string) ($entrada['database'] ?? ''), getenv('TEST_TOKEN') ?: null)) {
     throw new RuntimeException('La regresión multiproceso exige una base de testing de slot.');
 }
 putenv('APP_ENV=testing');

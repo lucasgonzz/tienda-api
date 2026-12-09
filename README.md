@@ -62,6 +62,71 @@ We would like to extend our thanks to the following sponsors for funding Laravel
 - [OP.GG](https://op.gg)
 - [云软科技](http://www.yunruan.ltd/)
 
+## Tests en serie y en paralelo
+
+La suite (`Unit` + `Feature`) corre igual en serie que en paralelo: mismos casos, mismos estados, mismas aserciones.
+tienda-api **no tiene migraciones** (el esquema es de empresa-api), así que los tests corren contra una base de testing
+ficticia con el esquema y los datos sintéticos del ERP.
+
+### Preparación (una sola vez por base)
+
+1. Una base `tienda_testing_s<N>` (el nombre tiene que cumplir `tienda_testing_s` + número: es la **titular**) con el
+   esquema de empresa-api y el comercio de prueba sembrado (`TestingFerreteriaSeeder` + `OnlinePriceTypeSeeder`).
+   Nunca una base real.
+2. `.env.testing` apuntando a esa titular (`DB_DATABASE=tienda_testing_s<N>`). No se versiona.
+3. `composer install` (con el lock; sin `composer update`).
+
+**Sólo se prepara la titular.** Las bases de los workers (`tienda_testing_s<N>_test_1`, `_test_2`…) las crea cada worker
+solo, al arrancar, como un clon completo de la titular (tablas, filas y contadores); ya no se precargan a mano.
+
+### Comandos
+
+```bash
+# En serie (referencia)
+php vendor/bin/phpunit --testsuite=Unit,Feature
+
+# En paralelo, 6 workers (es el máximo por defecto)
+php artisan test --parallel --processes=6 --testsuite=Unit,Feature
+```
+
+En lucas-pc los dos van con el wrapper de PHP 8.4 y el semáforo de trabajos pesados:
+`cc-pesado cc-php 8.4 -d memory_limit=-1 artisan test --parallel --processes=6 --testsuite=Unit,Feature`.
+
+### Cómo se aísla cada worker
+
+Laravel sólo manda a la base del worker a las clases que usan `DatabaseTransactions` y compañía. Las demás (y varias hacen DDL
+real: crean, renombran y borran tablas) correrían en la titular compartida y se pisarían entre workers.
+`tests/Parallel/WorkerDatabase.php` lo resuelve sin listas de clases:
+
+- Es una extensión de PHPUnit (`phpunit.xml`): una vez por worker clona la titular en `<titular>_test_<token>`.
+- `tests/CreatesApplication.php` registra el ruteo: **todo** test, tenga trait o no, corre en la base de su worker.
+- En serie, y fuera de un worker de ParaTest, no hace nada.
+- Sólo actúa sobre una titular `tienda_testing_s<N>` y sólo crea `<titular>_test_<N>`; cualquier otro nombre corta con un error
+  antes de ejecutar SQL. La titular sólo se lee.
+
+### Cantidad de workers
+
+El máximo es **6**. Para usar más, exportá `TEST_PARALLEL_MAX_WORKERS` (entero positivo; vacío, 0 o inválido vale 6):
+
+```bash
+TEST_PARALLEL_MAX_WORKERS=8 php artisan test --parallel --processes=8 --testsuite=Unit,Feature
+```
+
+Con `--processes` por encima del máximo la corrida falla al arrancar, antes de crear ninguna base, con un mensaje que lo
+explica. Cada worker clona la titular al arrancar (unos segundos) y consume memoria: mirá la RAM libre antes de subir workers.
+
+### Qué tener en cuenta
+
+- **Una corrida por titular a la vez.** Nunca dos procesos de phpunit contra la misma titular o contra sus `_test_*`.
+- Antes de una corrida completa conviene dejar la titular como el fixture (DROP + CREATE y reimportar): un test que falla puede
+  dejar tablas renombradas (`*_escondida_test`) en la titular. Las bases de los workers se recrean solas en cada corrida.
+- `--env=testing` ya no hace falta, y tampoco molesta: `phpunit.xml` fija caché y sesión en `array`.
+- Las bases de los workers quedan al terminar la corrida y se recrean solas en la siguiente. `--drop-databases` **no** las borra
+  con ParaTest 7 (medido: el callback de cierre de Laravel no corre con ese runner). Para limpiar:
+  `DROP DATABASE tienda_testing_s<N>_test_<K>` (K = 1…N workers usados).
+- Un número de casos igual no prueba cobertura: comparalo con `php vendor/bin/phpunit --list-tests --testsuite=Unit,Feature`
+  (nombre y repeticiones) y compará estado y aserciones por caso con la corrida en serie.
+
 ## Contributing
 
 Thank you for considering contributing to the Laravel framework! The contribution guide can be found in the [Laravel documentation](https://laravel.com/docs/contributions).

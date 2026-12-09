@@ -9,6 +9,7 @@ use App\Events\SubCategoryViewed;
 use App\Http\Controllers\Helpers\ArticleHelper;
 use App\Http\Controllers\Helpers\CatalogoPorListaHelper;
 use App\Http\Controllers\Helpers\HomeHelper;
+use App\Http\Controllers\Helpers\VehicleCompatibilityHelper;
 use App\SubCategory;
 use App\User;
 use Illuminate\Http\Request;
@@ -18,12 +19,21 @@ class HomeController extends Controller
 {
 
     function featuredLastUploads(Request $request) {
+        // Fijar el comercio de la ruta para el filtro y los scopes de visibilidad.
+        $commerce_id = $request->route('commerce_id') ?? $request->commerce_id;
+        $selection = VehicleCompatibilityHelper::selection($request, $commerce_id);
+        if ($selection !== null) {
+            CatalogoPorListaHelper::fijar_el_comercio($commerce_id);
+        }
+
         $last_uploads = Article::where('user_id', $request->commerce_id)
                             ->checkOnline()
                             ->checkStock()
                             ->withAll()
                             ->orderBy('created_at', 'DESC')
                             ->where('status', 'active');
+        VehicleCompatibilityHelper::apply($last_uploads, $commerce_id, $selection);
+
         if (str_contains(env('APP_URL'), 'truvari')) {
             $last_uploads = $last_uploads->paginate(10);
         } else {
@@ -31,6 +41,12 @@ class HomeController extends Controller
         }
 
         $last_uploads = ArticleHelper::checkPriceTypes($last_uploads);
+
+        // Sólo el listado principal aplica el filtro, por eso se omiten las colecciones auxiliares.
+        if ($selection !== null) {
+            $last_uploads->appends($request->only(['vehicle_model_id', 'vehicle_year']));
+            return response()->json(['articles' => $last_uploads], 200);
+        }
 
         if ($request->get('page') == 1) {
             $featured = HomeHelper::getFeatured($request->commerce_id);
@@ -122,7 +138,13 @@ class HomeController extends Controller
         } else if ($order_by == 'z-a') {
             $articles = $articles->orderBy('name', 'DESC');
         }
+        // Aplicar el vehículo también en el catálogo ordenado y sus páginas siguientes.
+        $selection = VehicleCompatibilityHelper::selection(request(), $commerce_id);
+        VehicleCompatibilityHelper::apply($articles, $commerce_id, $selection);
         $articles = $articles->simplePaginate(12);
+        if ($selection !== null) {
+            $articles->appends(request()->only(['vehicle_model_id', 'vehicle_year']));
+        }
         $articles = ArticleHelper::checkPriceTypes($articles);
         return response()->json(['articles' => $articles, 'reverse' => true], 200);
     }
@@ -190,7 +212,13 @@ class HomeController extends Controller
         } else if ($order_by == 'z-a') {
             $articles = $articles->orderBy('name', 'DESC');
         }
+        // Aplicar el vehículo también en el catálogo ordenado y sus páginas siguientes.
+        $selection = VehicleCompatibilityHelper::selection(request(), $commerce_id);
+        VehicleCompatibilityHelper::apply($articles, $commerce_id, $selection);
         $articles = $articles->simplePaginate(12);
+        if ($selection !== null) {
+            $articles->appends(request()->only(['vehicle_model_id', 'vehicle_year']));
+        }
         $articles = ArticleHelper::checkPriceTypes($articles);
 
         return response()->json(['articles' => $articles, 'reverse' => true], 200);
