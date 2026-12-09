@@ -6,6 +6,7 @@ use App\Article;
 use App\Buyer;
 use App\Category;
 use App\OnlineConfiguration;
+use App\OnlinePriceType;
 use App\TestBuyerAuditEvent;
 use App\TestBuyerGrant;
 use App\User;
@@ -910,6 +911,9 @@ class TestBuyerAccessHelper
             // Resultado por comercio.
             $comercios = [];
 
+            // Tipo de precio online válido, compartido por los dos comercios (catálogo global).
+            $tipo_de_precio_id = self::tipo_de_precio_online_para_fixtures();
+
             foreach (['A', 'B'] as $etiqueta) {
                 $comercio = User::create([
                     'name'     => 'Comercio de prueba '.$etiqueta,
@@ -920,6 +924,9 @@ class TestBuyerAccessHelper
 
                 OnlineConfiguration::create([
                     'user_id'                      => $comercio->id,
+                    // Sin este campo la SPA real rompe en puede_ver_precios (TypeError al leer .slug de
+                    // un tipo nulo) y la ficha sale sin precio ni botones.
+                    'online_price_type_id'         => $tipo_de_precio_id,
                     'show_articles_without_images' => 1,
                     'show_articles_without_stock'  => 1,
                 ]);
@@ -951,5 +958,29 @@ class TestBuyerAccessHelper
 
             return ['comercios' => $comercios];
         });
+    }
+
+    /**
+     * Devuelve el id del tipo de precio online «all» (todos ven los precios), creándolo si el catálogo
+     * global `online_price_types` no lo tiene (base de prueba sin sembrar). Sólo la llama
+     * `fixtures_locales()`, que ya exige entorno y base de prueba; nunca se usa en producción.
+     *
+     * @return int  Id del tipo de precio existente o recién creado.
+     */
+    protected static function tipo_de_precio_online_para_fixtures()
+    {
+        $tipo_id = OnlinePriceType::where('slug', 'all')->value('id');
+
+        if (is_null($tipo_id)) {
+            // El modelo no declara $fillable (y no se toca): se inserta directo en la tabla.
+            $tipo_id = DB::table('online_price_types')->insertGetId([
+                'name'       => 'Todos',
+                'slug'       => 'all',
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+        }
+
+        return $tipo_id;
     }
 }
