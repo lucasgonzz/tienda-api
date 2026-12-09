@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Buyer;
 use App\Http\Controllers\Helpers\AjustesDeClienteHelper;
 use App\Http\Controllers\Helpers\BuyerHelper;
+use App\Http\Controllers\Helpers\TestBuyerAccessHelper;
 use App\Http\Controllers\Helpers\TwilioHelper;
 use App\Mail\PasswordReset;
 use App\Notifications\VerificationCode;
@@ -23,10 +24,17 @@ class AuthController extends Controller
 
     function login(Request $request) {
     	if (Auth::guard('buyer')->attempt(['email' => $request->email, 'user_id' => $request->commerce_id, 'password' => $request->password], $request->remember)) {
+            // Misión tiendas-comprador-prueba: un comprador de prueba sólo conserva la sesión con una
+            // autorización vigente (si no, se corta y se audita). Para un comprador común no cambia nada.
+            if (!TestBuyerAccessHelper::permitir_login(Auth::guard('buyer')->user(), $request)) {
+                return response(null, 403);
+            }
             $this->limpiarRastrosDeOtroComprador();
             $buyer = Self::getFullBuyer();
             return response()->json(['buyer' => $buyer], 200);
         }
+        // Misión tiendas-comprador-prueba: audita el intento fallido de un email de prueba (otro comercio o clave mala).
+        TestBuyerAccessHelper::auditar_login_fallido($request);
     	return response(null, 403);
     }
 
