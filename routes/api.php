@@ -120,6 +120,11 @@ Route::get('/articles/{slug}/{commerce_id}',
 Route::get('/articles/similars/{id}/{commerce_id}',
 	'ArticleController@similars'
 );
+// Autopartes de la ficha (mision tienda-mis-vehiculos-y-equivalencias): equivalencias, «sirve para» y
+// marca de compatible con el vehiculo elegido. Publica; el {commerce_id} acota la consulta.
+Route::get('/articles/autoparts/{id}/{commerce_id}',
+	'ArticleController@autoparts'
+);
 // Las dos secciones de recomendacion de la ficha (mision tienda-ficha-estilo-ml). Misma
 // forma que articles/similars: publicas, sin auth, y devuelven {'models': [...]}.
 //
