@@ -202,7 +202,7 @@ class BuyerVehicleController extends Controller
             if ($was_default) {
                 // Las filas ya están bloqueadas por `bloquear()`: esta lectura no compite con nadie.
                 $next = BuyerVehicle::where('user_id', $vehicle->user_id)->where('buyer_id', $vehicle->buyer_id)
-                    ->orderBy('updated_at', 'DESC')->orderBy('id', 'DESC')->first();
+                    ->orderBy('id', 'DESC')->first();
                 if ($next !== null) {
                     $next->is_default = true;
                     $next->save();
@@ -301,8 +301,9 @@ class BuyerVehicleController extends Controller
     }
 
     /**
-     * Saca la marca de predeterminado a los demás (los ya bloqueados por `bloquear()`). Uno por uno, para que
-     * cada fila conserve su `updated_at`, que es lo que ordena «el más nuevo».
+     * Saca la marca de predeterminado a los demás (los ya bloqueados por `bloquear()`). Uno por uno con
+     * `save()`, que sí actualiza `updated_at`: por eso «el más nuevo» (al borrar el predeterminado) se decide por
+     * `id` descendente y no por `updated_at`, que reflejaría quién se desmarcó último.
      *
      * @param \Illuminate\Database\Eloquent\Collection $current
      * @param int|null                                 $except_id
