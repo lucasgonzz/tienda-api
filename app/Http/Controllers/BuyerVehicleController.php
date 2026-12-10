@@ -82,7 +82,7 @@ class BuyerVehicleController extends Controller
 
         // null = se llegó al tope (se decide adentro del candado, con la cuenta que vale).
         $vehicle = DB::transaction(function () use ($buyer, $normalized, $wants_default) {
-            $current = $this->bloquear($buyer->id);
+            $current = $this->bloquear($buyer->id, $buyer->user_id);
             if ($current->count() >= BuyerVehicleHelper::MAX_PER_BUYER) {
                 return null;
             }
@@ -141,7 +141,7 @@ class BuyerVehicleController extends Controller
         $wants_default = $this->wants_default($request);
 
         $vehicle = DB::transaction(function () use ($vehicle, $changes_alias, $alias, $wants_default) {
-            $current = $this->bloquear($vehicle->buyer_id);
+            $current = $this->bloquear($vehicle->buyer_id, $vehicle->user_id);
 
             // La fila releída adentro del candado: el `is_default` que vale es el de ahora.
             $vehicle = $current->firstWhere('id', $vehicle->id);
@@ -189,7 +189,7 @@ class BuyerVehicleController extends Controller
         }
 
         DB::transaction(function () use ($vehicle) {
-            $current = $this->bloquear($vehicle->buyer_id);
+            $current = $this->bloquear($vehicle->buyer_id, $vehicle->user_id);
             $vehicle = $current->firstWhere('id', $vehicle->id);
             if ($vehicle === null) {
                 // La borró otro request mientras este esperaba el candado: no queda nada que hacer.
@@ -201,7 +201,7 @@ class BuyerVehicleController extends Controller
 
             if ($was_default) {
                 // Las filas ya están bloqueadas por `bloquear()`: esta lectura no compite con nadie.
-                $next = BuyerVehicle::where('buyer_id', $vehicle->buyer_id)
+                $next = BuyerVehicle::where('user_id', $vehicle->user_id)->where('buyer_id', $vehicle->buyer_id)
                     ->orderBy('updated_at', 'DESC')->orderBy('id', 'DESC')->first();
                 if ($next !== null) {
                     $next->is_default = true;
@@ -218,14 +218,18 @@ class BuyerVehicleController extends Controller
      * Toma el candado del comprador y devuelve sus vehículos, también bloqueados. Va SIEMPRE adentro de una
      * transacción. Ver el docblock de la clase.
      *
+     * Filtra por `user_id` además de `buyer_id` para usar el índice `bv_owner_buyer_idx(user_id, buyer_id)`: sin
+     * el comercio el motor recorre la tabla entera y el `FOR UPDATE` bloquearía filas de otros compradores.
+     *
      * @param int $buyer_id
+     * @param int $commerce_id Comercio del comprador.
      * @return \Illuminate\Database\Eloquent\Collection
      */
-    private function bloquear($buyer_id)
+    private function bloquear($buyer_id, $commerce_id)
     {
         Buyer::where('id', $buyer_id)->lockForUpdate()->first();
 
-        return BuyerVehicle::where('buyer_id', $buyer_id)->lockForUpdate()->get();
+        return BuyerVehicle::where('user_id', $commerce_id)->where('buyer_id', $buyer_id)->lockForUpdate()->get();
     }
 
     /**
@@ -264,7 +268,7 @@ class BuyerVehicleController extends Controller
      */
     private function vehicles_of_buyer(): array
     {
-        $vehicles = BuyerVehicle::where('buyer_id', $this->buyerId())
+        $vehicles = BuyerVehicle::where('user_id', $this->buyer()->user_id)->where('buyer_id', $this->buyerId())
             ->orderBy('is_default', 'DESC')->orderBy('updated_at', 'DESC')->orderBy('id', 'DESC')->get();
 
         return BuyerVehicleHelper::payloads($vehicles, ContextoDeComercio::comercio($this->buyer()->user_id));
@@ -293,7 +297,7 @@ class BuyerVehicleController extends Controller
             return null;
         }
 
-        return BuyerVehicle::where('id', (int) $id)->where('buyer_id', $this->buyerId())->first();
+        return BuyerVehicle::where('id', (int) $id)->where('user_id', $this->buyer()->user_id)->where('buyer_id', $this->buyerId())->first();
     }
 
     /**
