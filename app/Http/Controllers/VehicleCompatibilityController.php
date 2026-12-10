@@ -49,6 +49,45 @@ final class VehicleCompatibilityController extends Controller
         return response()->json(['brands' => VehicleCompatibilityHelper::brands($shop)]);
     }
 
+    /**
+     * Catálogo COMPLETO de vehículos del comercio (E1b), sin filtro de visibilidad: es para guardar un auto en
+     * «Mis vehículos» y para el select de versión, no para comprar.
+     *
+     * Sin parámetros devuelve las marcas; con `brand_id`, sus modelos; con `brand_id` y `model_id`, las
+     * versiones del modelo. Una marca o un modelo ajenos (o que no se corresponden) dan una colección vacía.
+     *
+     * @param Request $request
+     * @param string  $commerce_id
+     * @return JsonResponse 200 {brands|models|versions}; 404 sin autopartes; 422 con parámetros inválidos.
+     */
+    public function catalog(Request $request, string $commerce_id): JsonResponse
+    {
+        $shop = ContextoDeComercio::comercio($commerce_id);
+        if (!VehicleCompatibilityHelper::autoparts_enabled($shop)) {
+            return response()->json(['message' => 'El catálogo de vehículos no está disponible.'], 404);
+        }
+
+        // Mismo validador que `options`: el modelo exige la marca y los dos son enteros >= 1.
+        $validator = Validator::make($request->query(), [
+            'brand_id' => ['required_with:model_id', 'integer', 'min:1'],
+            'model_id' => ['integer', 'min:1'],
+        ]);
+        if ($validator->fails()) {
+            return response()->json(['message' => 'Elegí una marca y un modelo válidos.', 'errors' => $validator->errors()], 422);
+        }
+
+        $selection = $validator->validated();
+        if (isset($selection['model_id'])) {
+            return response()->json(['versions' => VehicleCompatibilityHelper::catalog_versions($shop->id, (int) $selection['brand_id'], (int) $selection['model_id'])]);
+        }
+
+        if (isset($selection['brand_id'])) {
+            return response()->json(['models' => VehicleCompatibilityHelper::catalog_models($shop->id, (int) $selection['brand_id'])]);
+        }
+
+        return response()->json(['brands' => VehicleCompatibilityHelper::catalog_brands($shop->id)]);
+    }
+
     /** Busca una patente argentina y propone la identidad registrada por el propio comercio. */
     public function plate(Request $request, string $commerce_id, PlateLookup $lookup): JsonResponse
     {
@@ -76,6 +115,12 @@ final class VehicleCompatibilityController extends Controller
             return response()->json(['message' => 'No pudimos consultar la patente. Elegí tu vehículo manualmente.'], 503);
         }
 
+        // E2: con `scope=catalog` (y autopartes encendida) la respuesta es para «Mis vehículos»: ids del catálogo
+        // completo, sin exigir repuestos visibles. Sin `scope`, o sin el esquema nuevo, es la de 1.6.9.
+        if ($request->input('scope') === 'catalog' && VehicleCompatibilityHelper::autoparts_enabled($shop)) {
+            return $this->catalogPlate($shop, $identity, $plate);
+        }
+
         CatalogoPorListaHelper::fijar_el_comercio($commerce_id);
         $vehicle = $identity === null ? null : VehicleCompatibilityHelper::matchIdentity($shop, $identity);
         if ($vehicle === null) {
@@ -83,6 +128,38 @@ final class VehicleCompatibilityController extends Controller
         }
 
         return response()->json(['vehicle' => $vehicle]);
+    }
+
+    /**
+     * Respuesta de la patente para «Mis vehículos» (E2, `scope=catalog`).
+     *
+     * El proveedor nunca informa la versión: `version_id` y `version` salen siempre en null. `in_catalog` es
+     * true cuando el modelo se resolvió contra el catálogo del comercio.
+     *
+     * @param \App\User $shop
+     * @param array|null $identity Identidad del proveedor {make, model, year}, o null si no conoce la patente.
+     * @param string     $plate    Patente normalizada.
+     * @return JsonResponse
+     */
+    private function catalogPlate($shop, ?array $identity, string $plate): JsonResponse
+    {
+        if ($identity === null) {
+            return response()->json(['message' => 'No encontramos esa patente. Cargá tu vehículo eligiendo marca, modelo y año.'], 404);
+        }
+
+        $matched = VehicleCompatibilityHelper::match_catalog_identity($shop, $identity);
+
+        return response()->json(['vehicle' => [
+            'brand_id' => $matched['brand_id'],
+            'brand' => $matched['brand'],
+            'model_id' => $matched['model_id'],
+            'model' => $matched['model'],
+            'version_id' => null,
+            'version' => null,
+            'year' => $identity['year'],
+            'plate' => $plate,
+            'in_catalog' => $matched['model_id'] !== null,
+        ]]);
     }
 
     /** Registra un intento por IP o devuelve los segundos que debe esperar el comprador. */

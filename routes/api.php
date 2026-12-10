@@ -32,6 +32,8 @@ Route::get('/platelets/{commerce_id}',
 
 // Selector público de compatibilidad con el catálogo del comercio.
 Route::get('/vehicle-compatibility/{commerce_id}', 'VehicleCompatibilityController@options')->whereNumber('commerce_id');
+// Catálogo completo (marcas, modelos y versiones) para «Mis vehículos» y el select de versión.
+Route::get('/vehicle-compatibility/{commerce_id}/catalog', 'VehicleCompatibilityController@catalog')->whereNumber('commerce_id');
 Route::post('/vehicle-compatibility/{commerce_id}/plate', 'VehicleCompatibilityController@plate')->whereNumber('commerce_id');
 
 // Commerce
