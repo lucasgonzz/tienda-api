@@ -44,7 +44,7 @@ class HomeController extends Controller
 
         // Sólo el listado principal aplica el filtro, por eso se omiten las colecciones auxiliares.
         if ($selection !== null) {
-            $last_uploads->appends($request->only(['vehicle_model_id', 'vehicle_year']));
+            $last_uploads->appends($request->only(['vehicle_model_id', 'vehicle_year', 'vehicle_version_id']));
             return response()->json(['articles' => $last_uploads], 200);
         }
 
@@ -143,7 +143,7 @@ class HomeController extends Controller
         VehicleCompatibilityHelper::apply($articles, $commerce_id, $selection);
         $articles = $articles->simplePaginate(12);
         if ($selection !== null) {
-            $articles->appends(request()->only(['vehicle_model_id', 'vehicle_year']));
+            $articles->appends(request()->only(['vehicle_model_id', 'vehicle_year', 'vehicle_version_id']));
         }
         $articles = ArticleHelper::checkPriceTypes($articles);
         return response()->json(['articles' => $articles, 'reverse' => true], 200);
@@ -217,7 +217,7 @@ class HomeController extends Controller
         VehicleCompatibilityHelper::apply($articles, $commerce_id, $selection);
         $articles = $articles->simplePaginate(12);
         if ($selection !== null) {
-            $articles->appends(request()->only(['vehicle_model_id', 'vehicle_year']));
+            $articles->appends(request()->only(['vehicle_model_id', 'vehicle_year', 'vehicle_version_id']));
         }
         $articles = ArticleHelper::checkPriceTypes($articles);
 

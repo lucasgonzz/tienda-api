@@ -39,30 +39,114 @@ final class VehicleCompatibilityHelper
     }
 
     /**
+     * ¿Está encendida la capacidad de autopartes (versión, herencia por equivalencias y «Mis vehículos»)?
+     *
+     * Exige la extensión y el esquema de 1.6.9 (`enabled`) y además el esquema de autopartes que publica la
+     * misión 15 de empresa. `enabled()` va primero: una tienda sin la extensión nunca consulta el esquema nuevo.
+     *
+     * @param User|null $shop Comercio dueño de la tienda.
+     * @return bool
+     */
+    public static function autoparts_enabled(?User $shop): bool
+    {
+        return self::enabled($shop) && AutopartsSchemaHelper::available();
+    }
+
+    /**
      * Lee un filtro completo. Sin ambos parámetros no agrega lecturas de extensión o esquema.
      *
-     * @return array{model_id: int, year: int}|null
+     * Con la capacidad de autopartes encendida suma la versión elegida (`vehicle_version_id`, sólo si es de ese
+     * modelo y de ese comercio; en cualquier otro caso queda en null y no da error), y deja resueltos
+     * `autoparts` y `share` para que `apply()` no repita lecturas de esquema.
+     *
+     * @param Request         $request
+     * @param int|string|null $commerce_id
+     * @return array{model_id: int, year: int, version_id: int|null, autoparts: bool, share: bool}|null
      */
     public static function selection(Request $request, int|string|null $commerce_id): ?array
     {
         $model_id = filter_var($request->query('vehicle_model_id'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
         $year = filter_var($request->query('vehicle_year'), FILTER_VALIDATE_INT);
-        if ($model_id === false || $year === false || !self::validYear($year)
-            || !self::enabled(ContextoDeComercio::comercio($commerce_id))) {
+        if ($model_id === false || $year === false || !self::validYear($year)) {
             return null;
         }
 
-        return ['model_id' => $model_id, 'year' => $year];
+        // Se mira la extensión antes que el esquema nuevo: una tienda común no lo consulta nunca.
+        $shop = ContextoDeComercio::comercio($commerce_id);
+        if (!self::enabled($shop)) {
+            return null;
+        }
+
+        // Versión (opcional) y herencia por equivalencias: sólo con el esquema de autopartes.
+        $autoparts = AutopartsSchemaHelper::available();
+        $version_id = null;
+        $share = false;
+        if ($autoparts) {
+            $version_id = self::valid_version($request->query('vehicle_version_id'), (int) $shop->id, $model_id);
+            $share = (bool) ($shop->equivalences_share_vehicles ?? true);
+        }
+
+        return ['model_id' => $model_id, 'year' => $year, 'version_id' => $version_id, 'autoparts' => $autoparts, 'share' => $share];
+    }
+
+    /**
+     * Devuelve la versión pedida si es un entero válido y pertenece al modelo y al comercio; si no, null.
+     *
+     * @param mixed $raw        Valor crudo de `vehicle_version_id`.
+     * @param int   $commerce_id
+     * @param int   $model_id
+     * @return int|null
+     */
+    private static function valid_version(mixed $raw, int $commerce_id, int $model_id): ?int
+    {
+        $version_id = filter_var($raw, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        if ($version_id === false) {
+            return null;
+        }
+
+        $exists = DB::table('vehicle_versions')->where('id', $version_id)
+            ->where('user_id', $commerce_id)->where('vehicle_model_id', $model_id)->exists();
+
+        return $exists ? $version_id : null;
+    }
+
+    /**
+     * ¿El modelo existe en el catálogo de vehículos de este comercio?
+     *
+     * @param int|string $commerce_id
+     * @param int        $model_id
+     * @return bool
+     */
+    public static function model_exists(int|string $commerce_id, int $model_id): bool
+    {
+        return DB::table('vehicle_models')->where('id', $model_id)->where('user_id', $commerce_id)->exists();
     }
 
     /**
      * Acota antes de paginar. EXISTS mantiene un único resultado con intervalos solapados.
      *
-     * @param array{model_id: int, year: int}|null $selection
+     * Con autopartes encendida usa las reglas compartidas con empresa (versión y herencia por
+     * equivalencias); sin ellas, el filtro de 1.6.9 sin cambios.
+     *
+     * @param Builder                                                                                    $articles
+     * @param int|string|null                                                                            $commerce_id
+     * @param array{model_id: int, year: int, version_id: int|null, autoparts: bool, share: bool}|null $selection
+     * @return void
      */
     public static function apply(Builder $articles, int|string|null $commerce_id, ?array $selection): void
     {
         if ($selection === null) {
+            return;
+        }
+
+        if ($selection['autoparts']) {
+            // La ruta de categoría puede no traer una condición de dueño en su consulta original.
+            $articles->where('articles.user_id', $commerce_id);
+            VehicleFitmentHelper::apply_to_articles(
+                $articles, (int) $commerce_id, $selection['model_id'], $selection['year'], $selection['version_id'], $selection['share']
+            );
+            // Desempatar el orden del catálogo para que las páginas no repitan artículos.
+            $articles->orderBy('articles.id');
             return;
         }
 
@@ -138,6 +222,76 @@ final class VehicleCompatibilityHelper
         }
 
         return ['brand_id' => $brand->id, 'brand' => $brand->name, 'model_id' => $model->id, 'model' => $model->name, 'year' => $year];
+    }
+
+    /**
+     * Marcas del catálogo completo del comercio, sin filtro de visibilidad (sirve para guardar un auto, no para comprar).
+     *
+     * @param int|string $commerce_id
+     * @return array Objetos {id, name} ordenados por nombre e id.
+     */
+    public static function catalog_brands(int|string $commerce_id): array
+    {
+        return DB::table('vehicle_brands')->where('user_id', $commerce_id)
+            ->orderBy('name')->orderBy('id')->get(['id', 'name'])->all();
+    }
+
+    /**
+     * Modelos de una marca del comercio. Vacío si la marca no es del comercio.
+     *
+     * @param int|string $commerce_id
+     * @param int        $brand_id
+     * @return array Objetos {id, name} ordenados por nombre e id.
+     */
+    public static function catalog_models(int|string $commerce_id, int $brand_id): array
+    {
+        return DB::table('vehicle_models')->where('user_id', $commerce_id)->where('vehicle_brand_id', $brand_id)
+            ->orderBy('name')->orderBy('id')->get(['id', 'name'])->all();
+    }
+
+    /**
+     * Versiones de un modelo de una marca del comercio. Vacío si la marca o el modelo no son del comercio o no se corresponden.
+     *
+     * @param int|string $commerce_id
+     * @param int        $brand_id
+     * @param int        $model_id
+     * @return array Objetos {id, name} ordenados por nombre e id.
+     */
+    public static function catalog_versions(int|string $commerce_id, int $brand_id, int $model_id): array
+    {
+        // El modelo tiene que ser del comercio y de la marca pedida.
+        $model_matches = DB::table('vehicle_models')->where('id', $model_id)
+            ->where('user_id', $commerce_id)->where('vehicle_brand_id', $brand_id)->exists();
+        if (!$model_matches) {
+            return [];
+        }
+
+        return DB::table('vehicle_versions')->where('user_id', $commerce_id)->where('vehicle_model_id', $model_id)
+            ->orderBy('name')->orderBy('id')->get(['id', 'name'])->all();
+    }
+
+    /**
+     * Traduce la identidad de una patente al catálogo COMPLETO del comercio (sin exigir repuestos visibles).
+     *
+     * Cada nivel se resuelve sólo si se resolvió el anterior. Lo que no coincide sale con el texto del
+     * proveedor en formato título (la caché lo guarda en minúsculas).
+     *
+     * @param User                                         $shop
+     * @param array{make: string, model: string, year: int} $identity
+     * @return array{brand_id: int|null, brand: string, model_id: int|null, model: string}
+     */
+    public static function match_catalog_identity(User $shop, array $identity): array
+    {
+        $brand = self::matchName(DB::table('vehicle_brands')->where('user_id', $shop->id), $identity['make']);
+        $model = $brand === null ? null : self::matchName(DB::table('vehicle_models')
+            ->where('user_id', $shop->id)->where('vehicle_brand_id', $brand->id), $identity['model']);
+
+        return [
+            'brand_id' => $brand === null ? null : (int) $brand->id,
+            'brand' => $brand?->name ?? Str::title($identity['make']),
+            'model_id' => $model === null ? null : (int) $model->id,
+            'model' => $model?->name ?? Str::title($identity['model']),
+        ];
     }
 
     /** Consulta intervalos cuyos artículos pasan los scopes vigentes de publicación, stock y lista. */

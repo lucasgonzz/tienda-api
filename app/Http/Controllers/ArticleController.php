@@ -383,7 +383,7 @@ class ArticleController extends Controller {
                             ->withAll()
                             ->paginate(12);
         if ($selection !== null) {
-            $articles->appends(request()->only(['vehicle_model_id', 'vehicle_year']));
+            $articles->appends(request()->only(['vehicle_model_id', 'vehicle_year', 'vehicle_version_id']));
         }
 
         // $articles = ArticleHelper::setFavorites($articles);

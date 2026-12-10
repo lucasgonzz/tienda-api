@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Http\Controllers\Helpers\ConsultaStockHelper;
 use App\Http\Controllers\Helpers\DireccionesEsquemaHelper;
+use App\Http\Controllers\Helpers\AutopartsSchemaHelper;
 use App\Http\Controllers\Helpers\VehicleCompatibilityHelper;
 use App\Services\Envios\CotizadorDeEnviosService;
 use App\Services\Vehicles\PlateLookup;
@@ -132,6 +133,10 @@ class CommerceController extends Controller
             // Las dos capacidades son aditivas y una base sin esquema las devuelve apagadas.
             $publico['vehicle_compatibility'] = VehicleCompatibilityHelper::enabled($commerce);
             $publico['vehicle_plate_lookup'] = $publico['vehicle_compatibility'] && PlateLookup::configured();
+
+            // Versión, equivalencias y «Mis vehículos»: sólo con la extensión y el esquema de la misión 15
+            // de empresa. `vehicle_compatibility` va primero para que una tienda común no consulte el esquema.
+            $publico['vehicle_autoparts'] = $publico['vehicle_compatibility'] && AutopartsSchemaHelper::available();
         }
 
         return response()->json(['commerce' => $publico], 200);
