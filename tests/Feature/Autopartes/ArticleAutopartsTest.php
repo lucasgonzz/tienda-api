@@ -219,7 +219,7 @@ class ArticleAutopartsTest extends TestCase
         $r = $this->getJson($this->url($this->deshabilitado, $gol))->assertOk();
         $this->assertFalse($r->json('vehicle_match'));
         $this->assertSame(
-            [$this->sin_marcar->id => true, $this->habilitado->id => true],
+            [$this->habilitado->id => true, $this->sin_marcar->id => true],
             $this->match_por_id($r->json('equivalents'))
         );
 
