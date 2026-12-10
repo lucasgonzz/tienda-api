@@ -322,6 +322,23 @@ Route::middleware('auth:buyer')->group(function() {
 		'BuyerAddressController@destroy'
 	);
 
+	// "Mis vehiculos" del comprador (mision tienda-mis-vehiculos-y-equivalencias, 10/12/2026). Solo con
+	// sesion de cuenta y con autopartes encendida para el comercio del comprador (si no, 422
+	// `sin_vehiculos`). Cada vehiculo se acota por el buyer_id de la SESION (el de otro es 404). Ver
+	// BuyerVehicleController.
+	Route::get('/buyer/vehicles',
+		'BuyerVehicleController@index'
+	);
+	Route::post('/buyer/vehicles',
+		'BuyerVehicleController@store'
+	);
+	Route::put('/buyer/vehicles/{id}',
+		'BuyerVehicleController@update'
+	);
+	Route::delete('/buyer/vehicles/{id}',
+		'BuyerVehicleController@destroy'
+	);
+
 	// Last Searchs
 	Route::get('/last-searchs',
 		'LastSearchController@index'
