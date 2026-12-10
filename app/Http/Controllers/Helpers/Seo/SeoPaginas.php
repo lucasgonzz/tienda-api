@@ -8,6 +8,7 @@ use App\Brand;
 use App\Category;
 use App\Cepa;
 use App\Http\Controllers\Helpers\ArticleHelper;
+use App\Http\Controllers\Helpers\DescripcionPorCanalHelper;
 use App\Http\Controllers\Helpers\SegmentoDeFichaHelper;
 use App\PromocionVinoteca;
 use App\SubCategory;
@@ -611,12 +612,21 @@ class SeoPaginas
 
         /* Lo mismo que pinta components/article/components/Description.vue: cada descripcion
            con su titulo y su contenido (que puede traer HTML del editor del ERP). */
-        $renglones = [];
-        foreach ($articulo->descriptions as $descripcion) {
-            $renglones[] = SeoContexto::textoPlano($descripcion->title);
-            $renglones[] = SeoContexto::textoConRenglones($descripcion->content);
+        /* Mision descripcion-articulo-por-canal: si la ficha tiene descripcion resuelta (HTML de Tienda online, o
+           Categoria manual, que puede ser ''), es la unica que dice la pagina: ni filas ni `descripcion` antigua. Con
+           null (fuente rows o legado) sigue el camino de siempre. */
+        $resuelta = DescripcionPorCanalHelper::resolver($articulo->getAttributes());
+
+        if (!is_null($resuelta)) {
+            $texto_largo = SeoContexto::textoConRenglones($resuelta);
+        } else {
+            $renglones = [];
+            foreach ($articulo->descriptions as $descripcion) {
+                $renglones[] = SeoContexto::textoPlano($descripcion->title);
+                $renglones[] = SeoContexto::textoConRenglones($descripcion->content);
+            }
+            $texto_largo = trim(implode("\n", array_filter($renglones, function ($r) { return $r !== ''; })));
         }
-        $texto_largo = trim(implode("\n", array_filter($renglones, function ($r) { return $r !== ''; })));
 
         /* 🔴 Respaldo: el campo "Descripcion" del articulo (columna `articles.descripcion`, texto
            libre del ERP). La ficha visible de tienda-spa (helpers/descripcion_articulo.js) lo usa
@@ -627,7 +637,7 @@ class SeoPaginas
            Se lee sin select de columnas a proposito (ver arriba): la base de un cliente con una
            version anterior a la columna no la tiene, el atributo falta y se lee como null, o sea
            que en ese caso el respaldo simplemente no se activa. */
-        if ($texto_largo === '') {
+        if (is_null($resuelta) && $texto_largo === '') {
             $texto_largo = SeoContexto::textoConRenglones($articulo->descripcion);
         }
         $texto_plano = SeoContexto::textoPlano($texto_largo);
