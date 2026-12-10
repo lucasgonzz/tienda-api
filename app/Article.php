@@ -6,6 +6,7 @@ use App\Http\Controllers\Helpers\ArticlePriceRangeHelper;
 use App\Http\Controllers\Helpers\CatalogoPorListaHelper;
 use App\Http\Controllers\Helpers\ConsultaStockHelper;
 use App\Http\Controllers\Helpers\ContextoDeComercio;
+use App\Http\Controllers\Helpers\DescripcionPorCanalHelper;
 use App\Http\Controllers\Helpers\ReservaStockWebHelper;
 use App\User;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -51,6 +52,27 @@ class Article extends Model
     protected $casts = [
         'stock' => 'integer',
     ];
+
+    /**
+     * Publica `description_html` (la descripción por canal ya resuelta, una sola vez) y saca las columnas crudas de
+     * canal y las privadas (respaldo y Mercado Libre). Sólo mira los atributos cargados: con un esquema sin las
+     * columnas nuevas no agrega nada y la serialización queda como siempre.
+     */
+    public function attributesToArray()
+    {
+        $atributos = parent::attributesToArray();
+        $descripcion = DescripcionPorCanalHelper::resolver($this->attributes);
+
+        foreach (DescripcionPorCanalHelper::COLUMNAS_OCULTAS as $columna) {
+            unset($atributos[$columna]);
+        }
+
+        if (!is_null($descripcion)) {
+            $atributos['description_html'] = $descripcion;
+        }
+
+        return $atributos;
+    }
 
     
     function addresses() {
