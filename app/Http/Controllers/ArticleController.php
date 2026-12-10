@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Article;
 use App\Events\ArticleViewedEvent;
 use App\Http\Controllers\Helpers\AjustesDeClienteHelper;
+use App\Http\Controllers\Helpers\ArticleEquivalenceHelper;
 use App\Http\Controllers\Helpers\ArticleHelper;
 use App\Http\Controllers\Helpers\CatalogoPorListaHelper;
 use App\Http\Controllers\Helpers\ContextoDeComercio;
@@ -13,6 +14,7 @@ use App\Http\Controllers\Helpers\SegmentoDeFichaHelper;
 use App\Http\Controllers\Helpers\RecomendacionesHelper;
 use App\Http\Controllers\Helpers\TagHelper;
 use App\Http\Controllers\Helpers\VehicleCompatibilityHelper;
+use App\Http\Controllers\Helpers\VehicleFitmentHelper;
 use App\Http\Controllers\LastSearchController;
 use App\PromocionVinoteca;
 use App\Question;
@@ -136,6 +138,105 @@ class ArticleController extends Controller {
         $articles = CatalogoPorListaHelper::sin_los_no_visibles($articles);
 
         return response()->json(['models' => $articles], 200);
+    }
+
+    /** Tope de equivalencias que muestra la ficha. */
+    const EQUIVALENTES_MAX = 24;
+
+    /**
+     * Autopartes de la ficha (E4): las equivalencias del artículo, «sirve para» y la marca de compatible con el
+     * vehículo elegido. Ruta pública; el `{commerce_id}` acota la consulta, como `similars`.
+     *
+     * Reglas:
+     *   - el artículo tiene que ser del comercio y visible para la lista del comprador, con el mismo criterio que
+     *     la ficha (`show`); si no, 404 con el mensaje de siempre. Sin autopartes también es 404;
+     *   - los equivalentes se hidratan con las MISMAS reglas del catálogo (`checkOnline`, `checkStock`, lista y
+     *     precio del comprador): una equivalencia no puede mostrar lo que el catálogo esconde;
+     *   - «sirve para» no publica el id del artículo del que se hereda: sólo `inherited: bool`;
+     *   - `vehicle_match` es true/false con una selección válida de vehículo (modelo del comercio y año) y null si no.
+     *
+     * @param  int|string  $article_id
+     * @param  int|string  $commerce_id
+     * @return \Illuminate\Http\JsonResponse
+     */
+    function autoparts($article_id, $commerce_id) {
+        $not_found = response()->json(['message' => 'No encontramos el artículo.'], 404);
+        $shop = ContextoDeComercio::comercio($commerce_id);
+
+        if (!VehicleCompatibilityHelper::autoparts_enabled($shop) || !ctype_digit((string) $article_id)) {
+            return $not_found;
+        }
+
+        CatalogoPorListaHelper::fijar_el_comercio($commerce_id);
+
+        // Misma visibilidad que la ficha: del comercio y habilitado para la lista del comprador.
+        $article = Article::where('id', (int) $article_id)
+                            ->where('user_id', $commerce_id)
+                            ->visibleParaLaLista($commerce_id)
+                            ->first();
+
+        if (is_null($article)) {
+            return $not_found;
+        }
+
+        $owner_id = (int) $shop->id;
+        $share = (bool) ($shop->equivalences_share_vehicles ?? true);
+
+        // Equivalentes visibles, con precios del comprador (molde de RecomendacionesHelper::hidratar).
+        $equivalent_ids = ArticleEquivalenceHelper::equivalent_article_ids($owner_id, (int) $article->id);
+        $equivalents = [];
+        if (count($equivalent_ids) > 0) {
+            $equivalents = Article::whereIn('id', $equivalent_ids)
+                                ->where('user_id', $owner_id)
+                                ->withAll()
+                                ->checkOnline()
+                                ->checkStock()
+                                ->orderBy('id')
+                                ->limit(self::EQUIVALENTES_MAX)
+                                ->get();
+            $equivalents = ArticleHelper::checkPriceTypes($equivalents);
+        }
+
+        // «Sirve para»: sin el id del equivalente del que se hereda.
+        $fitments = [];
+        foreach (VehicleFitmentHelper::article_fitments($owner_id, (int) $article->id, $share) as $fitment) {
+            $fitments[] = [
+                'brand'       => $fitment['brand'],
+                'model'       => $fitment['model'],
+                'version'     => $fitment['version'],
+                'year_from'   => $fitment['year_from'],
+                'year_to'     => $fitment['year_to'],
+                'observation' => $fitment['observation'],
+                'inherited'   => $fitment['inherited_from_article_id'] !== null,
+            ];
+        }
+
+        // Marca de compatible con el vehículo elegido, del artículo y de cada equivalente.
+        $selection = VehicleCompatibilityHelper::selection(request(), $commerce_id);
+        $matching_ids = null;
+        if (!is_null($selection) && VehicleCompatibilityHelper::model_exists($owner_id, $selection['model_id'])) {
+            $candidate_ids = [(int) $article->id];
+            foreach ($equivalents as $equivalent) {
+                $candidate_ids[] = (int) $equivalent->id;
+            }
+
+            $matching_ids = array_map('intval', VehicleFitmentHelper::apply_to_articles(
+                Article::query()->where('articles.user_id', $owner_id)->whereIn('articles.id', $candidate_ids),
+                $owner_id, $selection['model_id'], $selection['year'], $selection['version_id'], $selection['share']
+            )->pluck('articles.id')->all());
+        }
+
+        $equivalents_list = [];
+        foreach ($equivalents as $equivalent) {
+            $equivalent->setAttribute('vehicle_match', is_null($matching_ids) ? null : in_array((int) $equivalent->id, $matching_ids, true));
+            $equivalents_list[] = $equivalent;
+        }
+
+        return response()->json([
+            'vehicle_match' => is_null($matching_ids) ? null : in_array((int) $article->id, $matching_ids, true),
+            'fitments'      => $fitments,
+            'equivalents'   => $equivalents_list,
+        ], 200);
     }
 
     /**
@@ -383,7 +484,7 @@ class ArticleController extends Controller {
                             ->withAll()
                             ->paginate(12);
         if ($selection !== null) {
-            $articles->appends(request()->only(['vehicle_model_id', 'vehicle_year']));
+            $articles->appends(request()->only(['vehicle_model_id', 'vehicle_year', 'vehicle_version_id']));
         }
 
         // $articles = ArticleHelper::setFavorites($articles);

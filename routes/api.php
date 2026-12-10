@@ -32,6 +32,8 @@ Route::get('/platelets/{commerce_id}',
 
 // Selector público de compatibilidad con el catálogo del comercio.
 Route::get('/vehicle-compatibility/{commerce_id}', 'VehicleCompatibilityController@options')->whereNumber('commerce_id');
+// Catálogo completo (marcas, modelos y versiones) para «Mis vehículos» y el select de versión.
+Route::get('/vehicle-compatibility/{commerce_id}/catalog', 'VehicleCompatibilityController@catalog')->whereNumber('commerce_id');
 Route::post('/vehicle-compatibility/{commerce_id}/plate', 'VehicleCompatibilityController@plate')->whereNumber('commerce_id');
 
 // Commerce
@@ -117,6 +119,11 @@ Route::get('/articles/{slug}/{commerce_id}',
 );
 Route::get('/articles/similars/{id}/{commerce_id}',
 	'ArticleController@similars'
+);
+// Autopartes de la ficha (mision tienda-mis-vehiculos-y-equivalencias): equivalencias, «sirve para» y
+// marca de compatible con el vehiculo elegido. Publica; el {commerce_id} acota la consulta.
+Route::get('/articles/autoparts/{id}/{commerce_id}',
+	'ArticleController@autoparts'
 );
 // Las dos secciones de recomendacion de la ficha (mision tienda-ficha-estilo-ml). Misma
 // forma que articles/similars: publicas, sin auth, y devuelven {'models': [...]}.
@@ -318,6 +325,23 @@ Route::middleware('auth:buyer')->group(function() {
 	);
 	Route::delete('/buyer/addresses/{id}',
 		'BuyerAddressController@destroy'
+	);
+
+	// "Mis vehiculos" del comprador (mision tienda-mis-vehiculos-y-equivalencias, 10/12/2026). Solo con
+	// sesion de cuenta y con autopartes encendida para el comercio del comprador (si no, 422
+	// `sin_vehiculos`). Cada vehiculo se acota por el buyer_id de la SESION (el de otro es 404). Ver
+	// BuyerVehicleController.
+	Route::get('/buyer/vehicles',
+		'BuyerVehicleController@index'
+	);
+	Route::post('/buyer/vehicles',
+		'BuyerVehicleController@store'
+	);
+	Route::put('/buyer/vehicles/{id}',
+		'BuyerVehicleController@update'
+	);
+	Route::delete('/buyer/vehicles/{id}',
+		'BuyerVehicleController@destroy'
 	);
 
 	// Last Searchs
