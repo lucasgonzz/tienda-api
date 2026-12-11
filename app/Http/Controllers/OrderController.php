@@ -34,6 +34,7 @@ use App\Services\Zipnova\ZipnovaCotizadorService;
 use App\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
 class OrderController extends Controller
@@ -249,6 +250,14 @@ class OrderController extends Controller
      * @return \Illuminate\Http\Response|\Illuminate\Http\JsonResponse
      */
     private function guardar_pedido(Request $request, ?Cart $cart, ?callable $cobro = null) {
+        // En esquemas viejos la guarda de stock puede no abrir una transacción.
+        // Un pedido ajustado siempre necesita confirmar renglones y pivots de forma conjunta.
+        if ($cart && DB::transactionLevel() === 0
+            && (AjustesDeClienteHelper::hay_ajustes_anteriores($cart)
+                || AjustesDeClienteHelper::tiene_ajustes(AjustesDeClienteHelper::del_comprador($cart->user_id)))) {
+            return DB::transaction(fn () => $this->guardar_pedido($request, Cart::lockForUpdate()->find($cart->id), $cobro));
+        }
+
         if (!$cart && $cobro) {
             return response()->json(['codigo' => 'carrito', 'message' => 'No encontramos tu carrito.'], 422);
         }
@@ -412,8 +421,18 @@ class OrderController extends Controller
 
             $ajustes_de_cliente = AjustesDeClienteHelper::del_comprador($cart->user_id);
 
-            if (AjustesDeClienteHelper::tiene_ajustes($ajustes_de_cliente)) {
+            if (AjustesDeClienteHelper::tiene_ajustes($ajustes_de_cliente) || AjustesDeClienteHelper::hay_ajustes_anteriores($cart)) {
                 CartHelper::set_total($cart);
+            }
+            $recargo_web_ajustado = AjustesDeClienteHelper::recargo_web($cart, $ajustes_de_cliente);
+            $subtotal = $recargo_web_ajustado === null
+                ? $cart->total
+                : CartHelper::subtotal_web_ajustado($cart, $recargo_web_ajustado);
+            $cambio_de_subtotal = CartHelper::respuesta_si_cambio_subtotal_ajustado(
+                $cart, $request->input('subtotal_ajustado_esperado'), $subtotal
+            );
+            if ($cambio_de_subtotal) {
+                return $cambio_de_subtotal;
             }
 
             /*
@@ -542,7 +561,7 @@ class OrderController extends Controller
                 'payment_method_discount'   => $a_consultar ? null : OrderHelper::getPaymentMethodDiscount($cart),
                 'payment_method_surchage'   => $a_consultar ? null : OrderHelper::getPaymentMethodSurchage($cart),
                 'address_id'                => ReservaStockWebHelper::activa($configuracion) ? ReservaStockWebHelper::deposito_principal($commerce_id) : 0,
-                'total'                     => $cart->total,
+                'total'                     => $subtotal,
                 'fecha_entrega'             => $cart->fecha_entrega,
                 'address'                   => $address,
         	// Las columnas envio_* copiadas del carrito, solo si el esquema está y el carrito va
@@ -572,12 +591,12 @@ class OrderController extends Controller
                 Log::info($article->name.'. Cantidad: '.$article->pivot->amount.'. Notas: '.$article->pivot->notes);
             }
             
-            OrderHelper::attachArticles($cart, $order, $request->dolar_blue, $consultas);
-            OrderHelper::attachPromocionesVinoteca($cart, $order, $request->dolar_blue);
+            OrderHelper::attachArticles($cart, $order, $request->dolar_blue, $consultas, $recargo_web_ajustado);
+            OrderHelper::attachPromocionesVinoteca($cart, $order, $request->dolar_blue, $recargo_web_ajustado);
             // Los combos del carrito viajan al pedido igual que las promos (mision
             // combos-y-rangos-de-precio). Si esta base no tiene `order_combo` el helper no hace
             // nada y el pedido se crea como siempre.
-            OrderHelper::attachCombos($cart, $order);
+            OrderHelper::attachCombos($cart, $order, $recargo_web_ajustado);
 
             ReservaStockWebHelper::reservar_pedido($order);
 

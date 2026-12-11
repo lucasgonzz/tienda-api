@@ -76,6 +76,9 @@ use Illuminate\Support\Facades\Log;
  */
 class AjustesDeClienteHelper
 {
+    /** Extensión registrada por empresa-api y asignada por comercio. */
+    const EXTENSION = 'descuentos_recargos_por_cliente';
+
     /** Descuentos vinculados a cada cliente. La crea `empresa-api`. */
     const TABLA_DESCUENTOS = 'client_discount';
 
@@ -126,29 +129,6 @@ class AjustesDeClienteHelper
     public static function vacio()
     {
         return ['descuentos' => [], 'recargos' => []];
-    }
-
-    /**
-     * ¿Hay en este request un comprador logueado CON SU CUENTA, con cliente del ERP, y estan las
-     * tablas de lectura? Es la guarda barata para quien tiene que decidir antes de cargar nada:
-     * 0 queries sin sesion o sin cliente (la mayoria de los compradores) y, en el resto, la
-     * medicion del esquema de esquema() (cacheada entre requests).
-     *
-     * @return bool
-     */
-    public static function hayContrato()
-    {
-        try {
-            if (is_null(self::clienteDeLaSesion())) {
-                return false;
-            }
-
-            return self::hayTablas();
-        } catch (\Throwable $e) {
-            self::registrarFalla($e);
-
-            return false;
-        }
     }
 
     /**
@@ -238,6 +218,41 @@ class AjustesDeClienteHelper
     {
         return is_array($ajustes)
             && (!empty($ajustes['descuentos']) || !empty($ajustes['recargos']));
+    }
+
+    /** Hay un carrito con precios personales guardados y un esquema que puede corregirlos. */
+    public static function hay_ajustes_anteriores($cart): bool
+    {
+        return $cart->ajustes_de_cliente_aplicados && self::contrato_completo(self::esquema());
+    }
+
+    /** Recargo web de un carrito personalizado. Null mantiene la regla original de la tienda. */
+    public static function recargo_web($cart, ?array $ajustes = null): ?float
+    {
+        if (!self::tiene_ajustes($ajustes ?? self::del_comprador($cart->user_id))) {
+            return null;
+        }
+
+        $recargo = ContextoDeComercio::comercio($cart->user_id)?->online_configuration?->online_price_surchage;
+
+        return is_numeric($recargo) && (float) $recargo != 0.0 ? (float) $recargo : null;
+    }
+
+    /** Mismo importe unitario en el carrito, el pedido y la pasarela. */
+    public static function precio_web($precio, float $recargo): float
+    {
+        return round((float) $precio * (1 + $recargo / 100), 2);
+    }
+
+    /** Las cuatro tablas deben coexistir antes de aplicar un precio personalizado nuevo. */
+    private static function contrato_completo(array $esquema): bool
+    {
+        return !array_diff([
+            self::TABLA_DESCUENTOS,
+            self::TABLA_RECARGOS,
+            self::TABLA_DESCUENTOS_DEL_PEDIDO,
+            self::TABLA_RECARGOS_DEL_PEDIDO,
+        ], $esquema['tablas']);
     }
 
     /**
@@ -455,11 +470,8 @@ class AjustesDeClienteHelper
 
     /**
      * Guarda en el pedido los ajustes con los que se pricearon sus renglones, con la FOTO del
-     * porcentaje. Si las tablas del pedido no estan (empresa todavia sin el release), no hace
-     * nada: el pedido nace sin pivots, que para el ERP es exactamente "pedido de hoy".
-     *
-     * Nunca tira: el pedido ya esta creado cuando esto corre, y una falla aca no puede dejar al
-     * comprador sin saber si su compra entro.
+     * porcentaje. Se ejecuta en la transacción del pedido: si falla un vínculo, se revierte
+     * todo el pedido y el checkout conserva el carrito.
      *
      * @param int $order_id
      * @param array $ajustes
@@ -467,44 +479,30 @@ class AjustesDeClienteHelper
      */
     public static function guardar_en_el_pedido($order_id, $ajustes)
     {
-        try {
-            if (!self::tiene_ajustes($ajustes)) {
-                return;
-            }
+        if (!self::tiene_ajustes($ajustes)) {
+            return;
+        }
 
-            if (!self::hayTablasDelPedido()) {
-                self::avisarUnaVez(
-                    'tablas_del_pedido',
-                    'AjustesDeClienteHelper: faltan '.self::TABLA_DESCUENTOS_DEL_PEDIDO.' / '
-                    .self::TABLA_RECARGOS_DEL_PEDIDO.'. El pedido se crea sin sus ajustes hasta que llegue el esquema de empresa-api.'
-                );
+        $ahora = Carbon::now();
 
-                return;
-            }
+        foreach ($ajustes['descuentos'] as $descuento) {
+            DB::table(self::TABLA_DESCUENTOS_DEL_PEDIDO)->insert([
+                'order_id'    => $order_id,
+                'discount_id' => $descuento['id'],
+                'percentage'  => $descuento['percentage'],
+                'created_at'  => $ahora,
+                'updated_at'  => $ahora,
+            ]);
+        }
 
-            $ahora = Carbon::now();
-
-            foreach ($ajustes['descuentos'] as $descuento) {
-                DB::table(self::TABLA_DESCUENTOS_DEL_PEDIDO)->insert([
-                    'order_id'    => $order_id,
-                    'discount_id' => $descuento['id'],
-                    'percentage'  => $descuento['percentage'],
-                    'created_at'  => $ahora,
-                    'updated_at'  => $ahora,
-                ]);
-            }
-
-            foreach ($ajustes['recargos'] as $recargo) {
-                DB::table(self::TABLA_RECARGOS_DEL_PEDIDO)->insert([
-                    'order_id'    => $order_id,
-                    'surchage_id' => $recargo['id'],
-                    'percentage'  => $recargo['percentage'],
-                    'created_at'  => $ahora,
-                    'updated_at'  => $ahora,
-                ]);
-            }
-        } catch (\Throwable $e) {
-            self::registrarFalla($e);
+        foreach ($ajustes['recargos'] as $recargo) {
+            DB::table(self::TABLA_RECARGOS_DEL_PEDIDO)->insert([
+                'order_id'    => $order_id,
+                'surchage_id' => $recargo['id'],
+                'percentage'  => $recargo['percentage'],
+                'created_at'  => $ahora,
+                'updated_at'  => $ahora,
+            ]);
         }
     }
 
@@ -607,18 +605,20 @@ class AjustesDeClienteHelper
             return self::vacio();
         }
 
+        // La tienda usa las extensiones del comercio dueño del precio, nunca las del comprador.
+        if (!CommerceHelper::hasExtencion(self::EXTENSION, null, $user_id)) {
+            return self::vacio();
+        }
+
         /* Una sola medicion del esquema para todo lo de aca abajo (en consola esquema() mide en
            cada llamada, asi que no se le pregunta dos veces). */
         $esquema = self::esquema();
 
-        if (
-            !in_array(self::TABLA_DESCUENTOS, $esquema['tablas'], true)
-            || !in_array(self::TABLA_RECARGOS, $esquema['tablas'], true)
-        ) {
+        if (!self::contrato_completo($esquema)) {
             self::avisarUnaVez(
                 'tablas',
-                'AjustesDeClienteHelper: faltan '.self::TABLA_DESCUENTOS.' / '.self::TABLA_RECARGOS
-                .'. No hay descuentos ni recargos por cliente hasta que llegue el esquema de empresa-api.'
+                'AjustesDeClienteHelper: faltan tablas de cliente o de pedido. '
+                .'La tienda no aplica descuentos y recargos por cliente hasta que llegue el esquema de empresa-api.'
             );
 
             return self::vacio();
@@ -658,6 +658,7 @@ class AjustesDeClienteHelper
                        borro no se cobra. */
                     ->join('clients as c', 'c.id', '=', 'v.client_id')
                     ->where('v.client_id', $client_id)
+                    ->where('c.user_id', $user_id)
                     ->where('a.user_id', $user_id)
                     ->whereNull('a.deleted_at');
 
@@ -717,32 +718,6 @@ class AjustesDeClienteHelper
         }
 
         return $porcentaje > 0;
-    }
-
-    /**
-     * ¿Existen las dos tablas de lectura? Sale de esquema(): ver el docblock de la clase.
-     *
-     * @return bool
-     */
-    private static function hayTablas()
-    {
-        $tablas = self::esquema()['tablas'];
-
-        return in_array(self::TABLA_DESCUENTOS, $tablas, true) && in_array(self::TABLA_RECARGOS, $tablas, true);
-    }
-
-    /**
-     * ¿Existen las dos tablas del pedido? Se piden las dos: un pedido con los descuentos
-     * guardados y los recargos perdidos le mentiria al ERP.
-     *
-     * @return bool
-     */
-    private static function hayTablasDelPedido()
-    {
-        $tablas = self::esquema()['tablas'];
-
-        return in_array(self::TABLA_DESCUENTOS_DEL_PEDIDO, $tablas, true)
-            && in_array(self::TABLA_RECARGOS_DEL_PEDIDO, $tablas, true);
     }
 
     /**

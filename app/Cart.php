@@ -10,7 +10,7 @@ class Cart extends Model
 {
 
 	protected $guarded = [];
-    protected $hidden = ['preferencia_online_emitida'];
+    protected $hidden = ['preferencia_online_emitida', 'ajustes_de_cliente_aplicados'];
 
     /**
      * Los tres json del envío por correo (misión zipnova-envios, 14/9/2026). Los escribe esta
@@ -34,6 +34,7 @@ class Cart extends Model
         'envio_destino'    => 'array',
         'envio_direccion'  => 'array',
         'preferencia_online_emitida' => 'boolean',
+        'ajustes_de_cliente_aplicados' => 'boolean',
     ];
 
     /**

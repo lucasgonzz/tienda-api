@@ -79,7 +79,7 @@ class OrderHelper {
         }
     }
 
-    static function attachArticles($cart, $order, $dolar_blue, array $consultas = []) {
+    static function attachArticles($cart, $order, $dolar_blue, array $consultas = [], ?float $recargo_web_ajustado = null) {
         // Con el contrato nuevo dos variantes del mismo artículo son renglones distintos,
         // incluso si se apagó la opción con ese carrito todavía abierto.
         $distinguir_variantes = ConsultaStockHelper::hay_columna('article_order', 'stock_a_consultar');
@@ -100,7 +100,9 @@ class OrderHelper {
             // Log::info('cart pivot price: '.$article->pivot->price);
             $price = $article->pivot->price;
             $user = ContextoDeComercio::comercio($order->user_id);
-            if (!is_null($user->online_configuration->online_price_surchage)) {
+            if ($recargo_web_ajustado !== null) {
+                $price = AjustesDeClienteHelper::precio_web($price, $recargo_web_ajustado);
+            } elseif (!is_null($user->online_configuration->online_price_surchage)) {
                 $price += $price * (float)$user->online_configuration->online_price_surchage / 100;
             }
 
@@ -121,13 +123,14 @@ class OrderHelper {
         }
     }
 
-    static function attachPromocionesVinoteca($cart, $order, $dolar_blue) {
+    static function attachPromocionesVinoteca($cart, $order, $dolar_blue, ?float $recargo_web_ajustado = null) {
 
         // La relación se llama promociones_vinoteca, pero su tabla real es promocion_vinotecas: no inferirla desde la relación.
         $cargadas = $cart->promociones_vinoteca->isEmpty() ? [] : array_fill_keys($order->promociones_vinoteca()->pluck('promocion_vinotecas.id')->all(), true);
         foreach ($cart->promociones_vinoteca as $promo) {
 
-            $price = $promo->pivot->price;
+            $price = $recargo_web_ajustado === null ? $promo->pivot->price
+                : AjustesDeClienteHelper::precio_web($promo->pivot->price, $recargo_web_ajustado);
 
             if (!isset($cargadas[$promo->id])) {
                 $order->promociones_vinoteca()->attach([$promo->id => [
@@ -149,16 +152,14 @@ class OrderHelper {
      *
      *   - La guarda de esquema primero: sin `order_combo` esto seria un 500 con el comprador
      *     apretando "Confirmar compra". Ver `ComboEsquemaHelper`.
-     *   - NO se le aplica `online_price_surchage`, a diferencia de los articulos. Es el mismo
-     *     criterio que ya tienen las promociones de vinoteca: el recargo online es un porcentaje
-     *     sobre el precio de lista de un articulo, y `combos.price` es un precio fijo que el
-     *     comerciante escribio a mano para vender ese combo a ese numero.
+     *   - En los pedidos personalizados, registra el mismo precio del checkout. En los demás
+     *     conserva el precio fijo del carrito, como hasta ahora.
      *
      * @param  \App\Cart  $cart
      * @param  \App\Order  $order
      * @return void
      */
-    static function attachCombos($cart, $order) {
+    static function attachCombos($cart, $order, ?float $recargo_web_ajustado = null) {
 
         if (!ComboEsquemaHelper::disponible()) {
             return;
@@ -168,6 +169,8 @@ class OrderHelper {
         foreach ($cart->combos as $combo) {
 
             if (!isset($cargados[$combo->id])) {
+                $price = $recargo_web_ajustado === null ? $combo->pivot->price
+                    : AjustesDeClienteHelper::precio_web($combo->pivot->price, $recargo_web_ajustado);
                 $order->combos()->attach([$combo->id => [
                                                 'amount'      => $combo->pivot->amount,
                                                 // Del MODELO y no del pivot, y medido: `Cart::combos()`
@@ -181,7 +184,7 @@ class OrderHelper {
                                                 // esta en su withPivot. Queda denunciado, no se toca.
                                                 'cost'        => $combo->cost,
                                                 'notes'       => $combo->pivot->notes,
-                                                'price'       => $combo->pivot->price,
+                                                'price'       => $price,
                                             ]]);
                 $cargados[$combo->id] = true;
             }

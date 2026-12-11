@@ -3,8 +3,13 @@
 namespace Tests\Feature\AjustesDeCliente;
 
 use App\Http\Controllers\Helpers\AjustesDeClienteHelper;
+use App\Http\Controllers\Helpers\OnlinePaymentHelper;
+use App\Cart;
+use App\PaymentMethod;
 use Carbon\Carbon;
+use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Tests\TestCase;
 
 /**
@@ -56,6 +61,7 @@ class PedidoConAjustesTest extends TestCase
         $this->actingAs($comprador, 'buyer');
 
         $cart_id = $this->guardarCarrito([$this->lineaDelSpa($articulo, 2)]);
+        $total_original = (float) DB::table('carts')->where('id', $cart_id)->value('total');
 
         $order_id = $this->crearPedido($cart_id);
 
@@ -65,6 +71,7 @@ class PedidoConAjustesTest extends TestCase
             'el renglon del pedido es el precio de la linea del carrito (+ el recargo online de siempre)'
         );
         $this->assertSame(1890.0, (float) DB::table('orders')->where('id', $order_id)->value('total'));
+        $this->assertSame($total_original, (float) DB::table('orders')->where('id', $order_id)->value('total'));
 
         $descuentos = DB::table(AjustesDeClienteHelper::TABLA_DESCUENTOS_DEL_PEDIDO)->where('order_id', $order_id)->get();
         $recargos = DB::table(AjustesDeClienteHelper::TABLA_RECARGOS_DEL_PEDIDO)->where('order_id', $order_id)->get();
@@ -76,6 +83,174 @@ class PedidoConAjustesTest extends TestCase
         $this->assertCount(1, $recargos);
         $this->assertSame($recargo, (int) $recargos[0]->surchage_id);
         $this->assertSame(5.0, (float) $recargos[0]->percentage);
+    }
+
+    /** La extensión apagada excluye los ajustes del catálogo, el carrito y el pedido. */
+    public function test_sin_extension_no_se_aplican_ajustes_en_un_pedido_nuevo()
+    {
+        $comprador = $this->compradorVinculado();
+        $this->vincular($comprador, [$this->crearDescuento(10)], [$this->crearRecargo(5)]);
+        $articulo = $this->crearArticulo(1000);
+        $this->actingAs($comprador, 'buyer');
+        $this->desactivarExtensionDeAjustes();
+
+        $linea = $this->lineaDelSpa($articulo, 2);
+        $cart_id = $this->guardarCarrito([$linea]);
+        $order_id = $this->crearPedido($cart_id);
+
+        $this->assertSame(1000.0, (float) $linea['final_price']);
+        $this->assertArrayNotHasKey('ajustes_de_cliente', $linea);
+        $this->assertSame(2000.0, (float) DB::table('orders')->where('id', $order_id)->value('total'));
+        $this->assertSame(0, DB::table(AjustesDeClienteHelper::TABLA_DESCUENTOS_DEL_PEDIDO)->where('order_id', $order_id)->count());
+        $this->assertSame(0, DB::table(AjustesDeClienteHelper::TABLA_RECARGOS_DEL_PEDIDO)->where('order_id', $order_id)->count());
+    }
+
+    /** Un error al guardar el segundo ajuste revierte también el pedido y el primer ajuste. */
+    public function test_el_pedido_y_sus_ajustes_se_guardan_juntos()
+    {
+        $comprador = $this->compradorVinculado();
+        $descuento = $this->crearDescuento(10);
+        $this->vincular($comprador, [$descuento], [$this->crearRecargo(5)]);
+        $articulo = $this->crearArticulo(1000);
+        $this->actingAs($comprador, 'buyer');
+        $cart_id = $this->guardarCarrito([$this->lineaDelSpa($articulo)]);
+        $this->olvidarMemorias();
+
+        DB::unprepared("CREATE TRIGGER prueba_ajustes_pedido BEFORE INSERT ON order_surchage
+            FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Falla simulada al guardar el recargo'");
+
+        try {
+            $respuesta = $this->postJson('/api/orders', [
+                'cart_id' => $cart_id,
+                'commerce_id' => $this->comercio->id,
+                'address' => 'San Martin 100',
+            ]);
+        } finally {
+            DB::unprepared('DROP TRIGGER IF EXISTS prueba_ajustes_pedido');
+            // Si el código falla la prueba, el tearDown igualmente limpia el pedido parcial.
+            $order_id = DB::table('orders')->where('buyer_id', $comprador->id)->value('id');
+            if ($order_id) {
+                $this->anotar('orders', $order_id);
+            }
+        }
+
+        $respuesta->assertStatus(500);
+        $this->assertNull($order_id);
+        $this->assertDatabaseHas('carts', ['id' => $cart_id, 'total' => 945]);
+        $this->assertDatabaseMissing('discount_order', ['discount_id' => $descuento]);
+    }
+
+    /** Un POST directo debe quitar el recargo incluso si no hubo un PUT intermedio. */
+    public function test_el_pedido_recalcula_si_desaparecen_todos_los_ajustes()
+    {
+        if (!Schema::hasColumn('carts', 'ajustes_de_cliente_aplicados')) {
+            Schema::table('carts', function (Blueprint $table) {
+                $table->boolean('ajustes_de_cliente_aplicados')->default(false);
+            });
+        }
+
+        $comprador = $this->compradorVinculado();
+        $this->vincular($comprador, [], [$this->crearRecargo(15)]);
+        $articulo = $this->crearArticulo(1000);
+        $this->actingAs($comprador, 'buyer');
+        $cart_id = $this->guardarCarrito([$this->lineaDelSpa($articulo)]);
+        $this->assertDatabaseHas('carts', ['id' => $cart_id, 'total' => 1150, 'ajustes_de_cliente_aplicados' => 1]);
+
+        $this->desactivarExtensionDeAjustes();
+        $order_id = $this->crearPedido($cart_id);
+
+        $this->assertSame(1000.0, (float) DB::table('orders')->where('id', $order_id)->value('total'));
+        $this->assertDatabaseMissing('order_surchage', ['order_id' => $order_id]);
+    }
+
+    /** Cada renglón y el subtotal de productos conservan el importe web que acepta el comprador. */
+    public function test_recargo_web_y_ajustes_conservan_el_importe_mostrado_y_cobrado()
+    {
+        $configuracion = $this->comercio->online_configuration;
+        $original = $configuracion->online_price_surchage;
+        $configuracion->online_price_surchage = 7.5;
+        $configuracion->save();
+
+        try {
+            $comprador = $this->compradorVinculado();
+            $this->vincular($comprador, [$this->crearDescuento(10)]);
+            $articulo = $this->crearArticulo(100.05);
+            $this->actingAs($comprador, 'buyer');
+
+            $cart_id = $this->guardarCarrito([$this->lineaDelSpa($articulo, 3)]);
+            $cart = Cart::findOrFail($cart_id);
+            $pago = OnlinePaymentHelper::items_del_carrito($cart, $this->comercio, new PaymentMethod());
+            $order_id = $this->crearPedido($cart_id);
+
+            $this->assertSame(96.8, (float) $pago[0]['final_price']);
+            $this->assertSame(96.8, (float) DB::table('article_order')->where('order_id', $order_id)->value('price'));
+            $this->assertSame(290.4, (float) DB::table('orders')->where('id', $order_id)->value('total'));
+        } finally {
+            $configuracion->online_price_surchage = $original;
+            $configuracion->save();
+        }
+    }
+
+    /** El comprador vuelve a revisar el importe cuando cambian sus condiciones durante el checkout. */
+    public function test_si_el_subtotal_personalizado_cambia_el_pedido_requiere_confirmacion_nueva()
+    {
+        $comprador = $this->compradorVinculado();
+        $descuento = $this->crearDescuento(10);
+        $this->vincular($comprador, [$descuento]);
+        $articulo = $this->crearArticulo(1000);
+        $this->actingAs($comprador, 'buyer');
+
+        $cart_id = $this->guardarCarrito([$this->lineaDelSpa($articulo)]);
+        DB::table('discounts')->where('id', $descuento)->update(['percentage' => 5]);
+        $this->olvidarMemorias();
+
+        $respuesta = $this->postJson('/api/orders', [
+            'cart_id' => $cart_id,
+            'commerce_id' => $this->comercio->id,
+            'subtotal_ajustado_esperado' => 900,
+        ]);
+
+        $order_id = DB::table('orders')->where('buyer_id', $comprador->id)->value('id');
+        if ($order_id) {
+            $this->anotar('orders', $order_id);
+        }
+
+        $respuesta->assertStatus(409)->assertJsonPath('codigo', 'subtotal_ajustado_cambio');
+        $this->assertSame(950.0, (float) $respuesta->json('cart.total'));
+        $this->assertNull($order_id);
+
+        $this->crearPedido($cart_id);
+    }
+
+    /** Una preferencia con importe viejo se cierra antes de pedir credenciales o llamar al SDK. */
+    public function test_checkout_pro_rechaza_el_importe_personalizado_viejo_antes_de_emitir_preferencia()
+    {
+        $comprador = $this->compradorVinculado();
+        $descuento = $this->crearDescuento(10);
+        $this->vincular($comprador, [$descuento]);
+        $articulo = $this->crearArticulo(1000);
+        $this->actingAs($comprador, 'buyer');
+
+        $cart_id = $this->guardarCarrito([$this->lineaDelSpa($articulo)]);
+        DB::table('discounts')->where('id', $descuento)->update(['percentage' => 5]);
+        $this->olvidarMemorias();
+
+        $metodo_id = DB::table('payment_methods')->insertGetId([
+            'name' => 'Medio de prueba sin credenciales',
+            'user_id' => $this->comercio->id,
+        ]);
+        try {
+            $respuesta = $this->postJson('/api/mercado-pago/preference', [
+                'cart_id' => $cart_id,
+                'subtotal_ajustado_esperado' => 900,
+                'payment_method' => ['id' => $metodo_id, 'user_id' => $this->comercio->id],
+            ]);
+        } finally {
+            DB::table('payment_methods')->where('id', $metodo_id)->delete();
+        }
+
+        $respuesta->assertStatus(409)->assertJsonPath('codigo', 'subtotal_ajustado_cambio');
+        $this->assertSame(950.0, (float) $respuesta->json('cart.precio_web_ajustado.subtotal'));
     }
 
     /**

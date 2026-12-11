@@ -11,6 +11,7 @@ use Carbon\Carbon;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Tests\Feature\AjustesDeCliente\ActivaExtensionDeAjustes;
 use Tests\TestCase;
 
 /**
@@ -29,6 +30,7 @@ class PedidoPorListaTest extends TestCase
 {
     use DatabaseTransactions;
     use ArmaCatalogoPorLista;
+    use ActivaExtensionDeAjustes;
 
     protected function setUp(): void
     {
@@ -257,6 +259,8 @@ class PedidoPorListaTest extends TestCase
      */
     private function vincularUnDescuento(Buyer $buyer, $porcentaje)
     {
+        $this->activarExtensionDeAjustes($this->comercio);
+
         $descuento_id = DB::table('discounts')->insertGetId([
             'num'        => 1,
             'name'       => 'Descuento Catalogo Test',

@@ -819,66 +819,20 @@ class CartHelper {
      * comprador. El precio de la linea es `precio_sin_ajustes_de_cliente × factor` (o sea, el
      * `final_price` que ve en pantalla). Combos y promos, desde su precio en la base.
      *
-     * ── SIMETRICA, PERO SOLO CON AJUSTES VIGENTES ────────────────────────────────────────────
-     * Con el cliente CON ajustes, cada linea tiene un ajuste que gobierna el servidor — lo mismo
-     * que una linea con oferta vigente en `resincronizar_precios_de_oferta` —, asi que se escribe
-     * para arriba o para abajo: es el numero que el comprador ve y el que el pedido va a declarar.
+     * Un carrito que tenía ajustes se vuelve a resolver aunque hoy no queden vigentes. Así
+     * un recargo retirado no queda en el precio cuando se confirma desde otra pestaña.
      *
-     * Con el cliente SIN ajustes no se escribe NADA y no se lee ni una linea. Es a proposito:
-     * ahi no hay un ajuste que gobernar, y bajar una linea que quedo por encima del precio de hoy
-     * seria otorgar un descuento que nadie autorizo (el lado B de la asimetria de ofertas, fijado
-     * por `ResincronizacionDelCarritoTest::test_una_linea_sin_oferta_por_encima_de_la_base_no_se_toca`).
-     * El borde que queda, dicho de frente: si el comerciante desvincula TODOS los ajustes de un
-     * cliente con el carrito armado, la linea no se corrige aca. Si era un descuento, la sube la
-     * resincronizacion de ofertas (asimetria hacia arriba, cuando esas tablas estan). Si era un
-     * recargo, queda cobrando el recargo viejo hasta el proximo guardado del carrito (`update`,
-     * que el SPA dispara en cada paso del checkout y que vuelve a pricear todo por `get_price()`).
-     *
-     * ── QUE LINEAS NO SON SUYAS ──────────────────────────────────────────────────────────────
-     *   - Con oferta personalizada (`precio_sin_oferta`): las gobierna la resincronizacion de
-     *     ofertas, que ya aplica el factor encima de la oferta.
-     *   - Con un tramo por ARTICULO que matchea la cantidad: las gobierna la de tramos, idem.
-     *   - Con la extension de rangos por CATEGORIA: el precio depende de las cantidades de TODO el
-     *     payload (`get_price_range`) y reconstruirlo aca seria una segunda copia del calculo. No se
-     *     tocan; valen las que dejo `get_price()` con el factor del ultimo guardado.
-     *   - Con precio pausado o sin precio numerico: no hay importe.
-     *
-     * @param  \App\Cart  $cart
-     * @param  \ArrayObject|null  $memo  Lo que ya cargo `resincronizar_precios_de_oferta()` en este
-     *                                   mismo `set_total()`. Ver resincronizar_articulos_con_ajustes().
-     * @return bool  True si escribio alguna linea (y `set_total()` tiene que releer).
+     * @param \App\Cart $cart
+     * @param \ArrayObject $memo Artículos que la resincronización anterior ya cargó.
+     * @param array $ajustes Ajustes vigentes al resolver el carrito.
+     * @return bool Si se escribió algún precio.
      */
-    static function resincronizar_ajustes_de_cliente($cart, $memo = null) {
+    private static function resincronizar_ajustes_de_cliente($cart, $memo, $ajustes) {
+        $escribio = Self::resincronizar_articulos_con_ajustes($cart, $ajustes, $memo);
+        $escribio = Self::resincronizar_promociones_con_ajustes($cart, $ajustes) || $escribio;
 
-        $escribio = false;
-
-        try {
-            /* Lo barato primero: sin sesion de cuenta o sin cliente del ERP, 0 queries; sin
-               tablas, la medicion del esquema (cacheada entre requests). */
-            if (!AjustesDeClienteHelper::hayContrato()) {
-                return false;
-            }
-
-            $ajustes = AjustesDeClienteHelper::del_comprador($cart->user_id);
-
-            /* Sin ajustes vigentes no hay nada que gobernar. Ver el docblock. */
-            if (!AjustesDeClienteHelper::tiene_ajustes($ajustes)) {
-                return false;
-            }
-
-            $escribio = Self::resincronizar_articulos_con_ajustes($cart, $ajustes, $memo) || $escribio;
-            $escribio = Self::resincronizar_promociones_con_ajustes($cart, $ajustes) || $escribio;
-
-            if (ComboEsquemaHelper::disponible()) {
-                $escribio = Self::resincronizar_combos_con_ajustes($cart, $ajustes) || $escribio;
-            }
-        } catch (\Throwable $e) {
-            /* Un ajuste que falla no puede romper el carrito: queda el precio que ya estaba. */
-            Log::warning('CartHelper::resincronizar_ajustes_de_cliente fallo, el carrito sigue con el precio anterior.', [
-                'cart_id'   => $cart->id,
-                'excepcion' => get_class($e),
-                'mensaje'   => $e->getMessage(),
-            ]);
+        if (ComboEsquemaHelper::disponible()) {
+            $escribio = Self::resincronizar_combos_con_ajustes($cart, $ajustes) || $escribio;
         }
 
         return $escribio;
@@ -1122,6 +1076,14 @@ class CartHelper {
         /* Lo que la resincronizacion de ofertas ya cargo, para que la de ajustes no lo repita. */
         $memo = new \ArrayObject();
 
+        // Al cambiar o perder los ajustes, el tramo por categoría también debe resolverse.
+        $ajustes = AjustesDeClienteHelper::del_comprador($cart->user_id);
+        $ajustes_vigentes = AjustesDeClienteHelper::tiene_ajustes($ajustes);
+        $ajustes_anteriores = AjustesDeClienteHelper::hay_ajustes_anteriores($cart);
+        if ($ajustes_anteriores && CommerceHelper::hasExtencion('lista_de_precios_por_rango_de_cantidad_vendida', null, $cart->user_id)) {
+            Self::resincronizar_rangos_de_categoria($cart);
+        }
+
         Self::resincronizar_precios_de_oferta($cart, $memo);
 
         /* 🔴 Esta carga estaba ABAJO, despues de las dos resincronizaciones, y subio a proposito:
@@ -1140,7 +1102,7 @@ class CartHelper {
 
         /* Ultima, porque es la unica simetrica y gobierna solo las lineas que las otras dos no
            gobiernan. Si escribio algo, lo que hay en memoria es de antes y hay que releerlo. */
-        if (Self::resincronizar_ajustes_de_cliente($cart, $memo)) {
+        if (($ajustes_vigentes || $ajustes_anteriores) && Self::resincronizar_ajustes_de_cliente($cart, $memo, $ajustes)) {
             $cart->load('articles', 'promociones_vinoteca');
 
             if (ComboEsquemaHelper::disponible()) {
@@ -1166,8 +1128,42 @@ class CartHelper {
             }
         }
 
+        // Con tiendas nuevas y bases todavía sin migrar, el precio y su flujo previo siguen vigentes.
+        if (($ajustes_vigentes || $ajustes_anteriores)
+            && ConsultaStockHelper::hay_columna('carts', 'ajustes_de_cliente_aplicados')) {
+            $cart->ajustes_de_cliente_aplicados = $ajustes_vigentes;
+        }
         $cart->total = $total;
         $cart->save();
+    }
+
+    /** Subtotal web de productos, con los mismos importes unitarios que guarda el pedido. */
+    static function subtotal_web_ajustado($cart, float $recargo): float {
+        $total = 0.0;
+        $lineas = $cart->articles->concat($cart->promociones_vinoteca);
+
+        if (ComboEsquemaHelper::disponible()) {
+            $lineas = $lineas->concat($cart->combos);
+        }
+
+        foreach ($lineas as $item) {
+            $total += AjustesDeClienteHelper::precio_web($item->pivot->price, $recargo) * (float) $item->pivot->amount;
+        }
+
+        return round($total, 2);
+    }
+
+    /** Bloquea el pedido o la preferencia si el comprador todavía vio otro subtotal. */
+    static function respuesta_si_cambio_subtotal_ajustado($cart, $esperado, $actual) {
+        if (!is_numeric($esperado) || round((float) $esperado, 2) === round((float) $actual, 2)) {
+            return null;
+        }
+
+        return response()->json([
+            'codigo' => 'subtotal_ajustado_cambio',
+            'message' => 'Cambió el importe de tu carrito. Revisalo y volvé a confirmar.',
+            'cart' => Self::getFullModel($cart->id),
+        ], 409);
     }
 
     /**
@@ -1490,36 +1486,51 @@ class CartHelper {
      * get_price() con un payload reconstruido de la base, sin pasar por validaciones de stock.
      */
     static function recalcular_tras_quitar($cart) {
-        if (CommerceHelper::hasExtencion('lista_de_precios_por_rango_de_cantidad_vendida', null, $cart->user_id)) {
-            $modelo = Self::getFullModel($cart->id, false);
-            $modelos_por_linea = $modelo->articles->keyBy(fn ($articulo) =>
-                ConsultaStockHelper::clave_linea($articulo->id, $articulo->pivot->variant_id));
-            $articulos = [];
-            foreach (DB::table('article_cart')->where('cart_id', $cart->id)->orderBy('id')->get() as $pivote) {
-                $articulo = $modelos_por_linea->get(ConsultaStockHelper::clave_linea($pivote->article_id, $pivote->variant_id));
-                if (is_null($articulo)) {
-                    continue;
-                }
-                $linea = $articulo->toArray();
-                $linea['amount'] = $pivote->amount;
-                $linea['pivot'] = (array) $pivote;
-                $articulos[] = $linea;
-            }
-            $grupos = ArticlePriceTypeGroup::with('articles')->get();
-            foreach ($articulos as $linea) {
-                $precio = Self::get_price($articulos, $linea, true, $grupos, $cart->user_id);
-                // Una línea vieja sin precio vendible no bloquea la corrección del carrito ni
-                // se convierte en una venta a cero; el checkout la volverá a validar.
-                if (is_numeric($precio) && (float) $precio > 0) {
-                    // Un carrito heredado puede tener duplicados con cantidades distintas:
-                    // cada pivote conserva su precio, aunque compartan artículo y variante.
-                    DB::table('article_cart')->where('cart_id', $cart->id)
-                        ->where('id', $linea['pivot']['id'])
-                        ->update(['price' => $precio]);
-                }
-            }
+        if (CommerceHelper::hasExtencion('lista_de_precios_por_rango_de_cantidad_vendida', null, $cart->user_id)
+            && !AjustesDeClienteHelper::hay_ajustes_anteriores($cart)) {
+            Self::resincronizar_rangos_de_categoria($cart);
         }
         Self::set_total($cart);
+    }
+
+    /**
+     * Reconstruye las líneas desde el carrito para pasar por el resolvedor habitual de tramos.
+     * El grupo usa las cantidades de todas las líneas, incluidos artículos con otra variante.
+     */
+    private static function resincronizar_rangos_de_categoria($cart): void {
+        $pivotes = DB::table('article_cart')->where('cart_id', $cart->id)->orderBy('id')->get();
+        if ($pivotes->isEmpty()) {
+            return;
+        }
+
+        $modelos = ArticleHelper::checkPriceTypes(Article::withAll()
+            ->where('user_id', $cart->user_id)
+            ->whereIn('id', $pivotes->pluck('article_id')->unique())
+            ->get())->keyBy('id');
+        $articulos = [];
+
+        foreach ($pivotes as $pivote) {
+            $articulo = $modelos->get($pivote->article_id);
+            if (!$articulo) {
+                continue;
+            }
+            $linea = $articulo->toArray();
+            $linea['amount'] = $pivote->amount;
+            $linea['pivot'] = (array) $pivote;
+            $articulos[] = $linea;
+        }
+
+        $grupos = ArticlePriceTypeGroup::with('articles')->get();
+        foreach ($articulos as $linea) {
+            $precio = Self::get_price($articulos, $linea, true, $grupos, $cart->user_id);
+
+            // Se conserva una línea pausada y se acepta cero solo si viene de un ajuste vigente.
+            if (is_numeric($precio) && ($precio > 0 || ($precio == 0 && !empty($linea['ajustes_de_cliente'])))) {
+                DB::table('article_cart')->where('cart_id', $cart->id)
+                    ->where('id', $linea['pivot']['id'])
+                    ->update(['price' => $precio]);
+            }
+        }
     }
 
     static function getFullModel($id, $depurar_repetidos = true) {
@@ -1544,6 +1555,17 @@ class CartHelper {
         $model->articles = ArticleHelper::setArticlesVariants($model->articles);
         $model->articles = ArticleHelper::checkPriceTypes($model->articles);
         $model->promociones_vinoteca = ArticleHelper::set_promociones_vinoteca($model->promociones_vinoteca);
+
+        // La relación calculada sólo viaja en la respuesta. El subtotal crudo sigue disponible
+        // para las reglas de envío gratis y los lectores de la versión anterior.
+        $ajustes = AjustesDeClienteHelper::del_comprador($model->user_id);
+        if (AjustesDeClienteHelper::tiene_ajustes($ajustes)) {
+            $recargo_web = AjustesDeClienteHelper::recargo_web($model, $ajustes) ?? 0.0;
+            $model->setRelation('precio_web_ajustado', collect([
+                'subtotal' => Self::subtotal_web_ajustado($model, $recargo_web),
+                'recargo' => $recargo_web,
+            ]));
+        }
 
         /* Los combos vuelven marcados igual que las promos, para que el SPA sepa a que coleccion
            pertenece cada linea del carrito. `final_price` es `price` con el nombre que el SPA ya

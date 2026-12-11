@@ -8,7 +8,7 @@ use MercadoPago\SDK;
 
 class OnlinePaymentHelper {
 
-    function __construct($commerce, $payment_method) {
+    function __construct($commerce, $payment_method, private ?float $recargo_web_ajustado = null) {
         $this->commerce = $commerce;
         $this->payment_method = $payment_method;
     }
@@ -134,7 +134,7 @@ class OnlinePaymentHelper {
      */
     public static function items_del_carrito($cart, $commerce, $payment_method)
     {
-        $online_payment_helper = new OnlinePaymentHelper($commerce, $payment_method);
+        $online_payment_helper = new OnlinePaymentHelper($commerce, $payment_method, AjustesDeClienteHelper::recargo_web($cart));
 
         $envio_precio = EnvioCartHelper::precio_para_cobrar($cart);
 
@@ -192,7 +192,9 @@ class OnlinePaymentHelper {
 
     function getArticlePrice($article) {
         $price = $article['final_price'];
-        if (!is_null($this->commerce->online_configuration->online_price_surchage)) {
+        if ($this->recargo_web_ajustado !== null) {
+            $price = AjustesDeClienteHelper::precio_web($price, $this->recargo_web_ajustado);
+        } elseif (!is_null($this->commerce->online_configuration->online_price_surchage)) {
             $price += $price * $this->commerce->online_configuration->online_price_surchage / 100;
             Log::info('Sumando recargo del comercio del '.$this->commerce->online_configuration->online_price_surchage);
         }

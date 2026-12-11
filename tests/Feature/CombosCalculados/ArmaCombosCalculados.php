@@ -15,6 +15,7 @@ use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
+use Tests\Feature\AjustesDeCliente\ActivaExtensionDeAjustes;
 use Tests\Feature\CombosYRangos\ArmaComercioConCombosYRangos;
 
 /**
@@ -37,6 +38,7 @@ use Tests\Feature\CombosYRangos\ArmaComercioConCombosYRangos;
 trait ArmaCombosCalculados
 {
     use ArmaComercioConCombosYRangos;
+    use ActivaExtensionDeAjustes;
 
     /**
      * Frena el caso si la base no tiene la tabla del precio por lista: sin ella todo lo de esta
@@ -259,6 +261,8 @@ trait ArmaCombosCalculados
      */
     protected function descuentoDeCliente(User $comercio, Buyer $buyer, $porcentaje)
     {
+        $this->activarExtensionDeAjustes($comercio);
+
         $descuento_id = DB::table('discounts')->insertGetId([
             'num'        => 1,
             'name'       => 'Descuento combos '.$porcentaje,
