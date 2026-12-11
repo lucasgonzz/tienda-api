@@ -222,6 +222,37 @@ class PedidoConAjustesTest extends TestCase
         $this->crearPedido($cart_id);
     }
 
+    /** Una preferencia con importe viejo se cierra antes de pedir credenciales o llamar al SDK. */
+    public function test_checkout_pro_rechaza_el_importe_personalizado_viejo_antes_de_emitir_preferencia()
+    {
+        $comprador = $this->compradorVinculado();
+        $descuento = $this->crearDescuento(10);
+        $this->vincular($comprador, [$descuento]);
+        $articulo = $this->crearArticulo(1000);
+        $this->actingAs($comprador, 'buyer');
+
+        $cart_id = $this->guardarCarrito([$this->lineaDelSpa($articulo)]);
+        DB::table('discounts')->where('id', $descuento)->update(['percentage' => 5]);
+        $this->olvidarMemorias();
+
+        $metodo_id = DB::table('payment_methods')->insertGetId([
+            'name' => 'Medio de prueba sin credenciales',
+            'user_id' => $this->comercio->id,
+        ]);
+        try {
+            $respuesta = $this->postJson('/api/mercado-pago/preference', [
+                'cart_id' => $cart_id,
+                'subtotal_ajustado_esperado' => 900,
+                'payment_method' => ['id' => $metodo_id, 'user_id' => $this->comercio->id],
+            ]);
+        } finally {
+            DB::table('payment_methods')->where('id', $metodo_id)->delete();
+        }
+
+        $respuesta->assertStatus(409)->assertJsonPath('codigo', 'subtotal_ajustado_cambio');
+        $this->assertSame(950.0, (float) $respuesta->json('cart.precio_web_ajustado.subtotal'));
+    }
+
     /**
      * 🔴 El comerciante cambia el recargo DESPUES del ultimo guardado del carrito y ANTES del
      * pedido. El pedido tiene que salir coherente: renglones re-priceados con el 10% y el pivot con

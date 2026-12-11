@@ -3,6 +3,8 @@
 namespace App\Http\Controllers;
 
 use App\Cart;
+use App\Http\Controllers\Helpers\AjustesDeClienteHelper;
+use App\Http\Controllers\Helpers\CartHelper;
 use App\Http\Controllers\Helpers\CartOwnershipHelper;
 use App\Http\Controllers\Helpers\ComboEsquemaHelper;
 use App\Http\Controllers\Helpers\CartStockNoticeHelper;
@@ -119,6 +121,19 @@ class MercadoPagoController extends Controller
         $carrito_de_la_sesion = $this->carrito_del_pago($request);
         $preparado = ConsultaStockHelper::con_carrito($carrito_de_la_sesion?->id, function ($cart) use ($request) {
             $this->verificar_stock_para_el_cobro($cart);
+            // El mismo importe esperado viaja después al pedido. Así no se abre una preferencia
+            // con un precio distinto si cambiaron los ajustes entre los dos llamados.
+            $subtotal_esperado = $request->input('subtotal_ajustado_esperado');
+            if ($cart && is_numeric($subtotal_esperado)) {
+                CartHelper::set_total($cart);
+                $recargo = AjustesDeClienteHelper::recargo_web($cart);
+                $subtotal = $recargo === null ? $cart->total : CartHelper::subtotal_web_ajustado($cart, $recargo);
+                $cambio_de_subtotal = CartHelper::respuesta_si_cambio_subtotal_ajustado($cart, $subtotal_esperado, $subtotal);
+                if ($cambio_de_subtotal) {
+                    return $cambio_de_subtotal;
+                }
+            }
+
             $access_token = $this->access_token_para_cobrar($request->payment_method['user_id'], $this->payment_method);
             if (empty($access_token)) {
                 return null;
@@ -136,6 +151,10 @@ class MercadoPagoController extends Controller
 
             return [$cart, $articles, $cuotas, $access_token];
         });
+
+        if ($preparado instanceof \Illuminate\Http\JsonResponse) {
+            return $preparado;
+        }
 
         if (!$preparado) {
             Log::error('MercadoPagoController@preference: el comercio '.$request->payment_method['user_id'].' no tiene credencial de Mercado Pago');

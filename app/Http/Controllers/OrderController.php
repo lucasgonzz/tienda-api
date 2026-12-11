@@ -425,6 +425,15 @@ class OrderController extends Controller
                 CartHelper::set_total($cart);
             }
             $recargo_web_ajustado = AjustesDeClienteHelper::recargo_web($cart, $ajustes_de_cliente);
+            $subtotal = $recargo_web_ajustado === null
+                ? $cart->total
+                : CartHelper::subtotal_web_ajustado($cart, $recargo_web_ajustado);
+            $cambio_de_subtotal = CartHelper::respuesta_si_cambio_subtotal_ajustado(
+                $cart, $request->input('subtotal_ajustado_esperado'), $subtotal
+            );
+            if ($cambio_de_subtotal) {
+                return $cambio_de_subtotal;
+            }
 
             /*
              * 🔴 Un pedido nunca nace con Zipnova si el comercio ya no lo ofrece (misión
@@ -552,9 +561,7 @@ class OrderController extends Controller
                 'payment_method_discount'   => $a_consultar ? null : OrderHelper::getPaymentMethodDiscount($cart),
                 'payment_method_surchage'   => $a_consultar ? null : OrderHelper::getPaymentMethodSurchage($cart),
                 'address_id'                => ReservaStockWebHelper::activa($configuracion) ? ReservaStockWebHelper::deposito_principal($commerce_id) : 0,
-                'total'                     => $recargo_web_ajustado === null
-                    ? $cart->total
-                    : CartHelper::subtotal_web_ajustado($cart, $recargo_web_ajustado),
+                'total'                     => $subtotal,
                 'fecha_entrega'             => $cart->fecha_entrega,
                 'address'                   => $address,
         	// Las columnas envio_* copiadas del carrito, solo si el esquema está y el carrito va

@@ -1153,6 +1153,19 @@ class CartHelper {
         return round($total, 2);
     }
 
+    /** Bloquea el pedido o la preferencia si el comprador todavía vio otro subtotal. */
+    static function respuesta_si_cambio_subtotal_ajustado($cart, $esperado, $actual) {
+        if (!is_numeric($esperado) || round((float) $esperado, 2) === round((float) $actual, 2)) {
+            return null;
+        }
+
+        return response()->json([
+            'codigo' => 'subtotal_ajustado_cambio',
+            'message' => 'Cambió el importe de tu carrito. Revisalo y volvé a confirmar.',
+            'cart' => Self::getFullModel($cart->id),
+        ], 409);
+    }
+
     /**
      * El precio de una linea del carrito: la cadena de siempre (oferta > tramo > rango por
      * categoria > final_price > resuelto por el servidor) y, al final, los descuentos y recargos
@@ -1545,8 +1558,9 @@ class CartHelper {
 
         // La relación calculada sólo viaja en la respuesta. El subtotal crudo sigue disponible
         // para las reglas de envío gratis y los lectores de la versión anterior.
-        $recargo_web = AjustesDeClienteHelper::recargo_web($model);
-        if ($recargo_web !== null) {
+        $ajustes = AjustesDeClienteHelper::del_comprador($model->user_id);
+        if (AjustesDeClienteHelper::tiene_ajustes($ajustes)) {
+            $recargo_web = AjustesDeClienteHelper::recargo_web($model, $ajustes) ?? 0.0;
             $model->setRelation('precio_web_ajustado', collect([
                 'subtotal' => Self::subtotal_web_ajustado($model, $recargo_web),
                 'recargo' => $recargo_web,
