@@ -253,7 +253,8 @@ class OrderController extends Controller
         // En esquemas viejos la guarda de stock puede no abrir una transacción.
         // Un pedido ajustado siempre necesita confirmar renglones y pivots de forma conjunta.
         if ($cart && DB::transactionLevel() === 0
-            && AjustesDeClienteHelper::tiene_ajustes(AjustesDeClienteHelper::del_comprador($cart->user_id))) {
+            && (AjustesDeClienteHelper::hay_ajustes_anteriores($cart)
+                || AjustesDeClienteHelper::tiene_ajustes(AjustesDeClienteHelper::del_comprador($cart->user_id)))) {
             return DB::transaction(fn () => $this->guardar_pedido($request, Cart::lockForUpdate()->find($cart->id), $cobro));
         }
 
@@ -420,9 +421,10 @@ class OrderController extends Controller
 
             $ajustes_de_cliente = AjustesDeClienteHelper::del_comprador($cart->user_id);
 
-            if (AjustesDeClienteHelper::tiene_ajustes($ajustes_de_cliente)) {
+            if (AjustesDeClienteHelper::tiene_ajustes($ajustes_de_cliente) || AjustesDeClienteHelper::hay_ajustes_anteriores($cart)) {
                 CartHelper::set_total($cart);
             }
+            $recargo_web_ajustado = AjustesDeClienteHelper::recargo_web($cart, $ajustes_de_cliente);
 
             /*
              * 🔴 Un pedido nunca nace con Zipnova si el comercio ya no lo ofrece (misión
@@ -550,7 +552,9 @@ class OrderController extends Controller
                 'payment_method_discount'   => $a_consultar ? null : OrderHelper::getPaymentMethodDiscount($cart),
                 'payment_method_surchage'   => $a_consultar ? null : OrderHelper::getPaymentMethodSurchage($cart),
                 'address_id'                => ReservaStockWebHelper::activa($configuracion) ? ReservaStockWebHelper::deposito_principal($commerce_id) : 0,
-                'total'                     => $cart->total,
+                'total'                     => $recargo_web_ajustado === null
+                    ? $cart->total
+                    : CartHelper::subtotal_web_ajustado($cart, $recargo_web_ajustado),
                 'fecha_entrega'             => $cart->fecha_entrega,
                 'address'                   => $address,
         	// Las columnas envio_* copiadas del carrito, solo si el esquema está y el carrito va
@@ -580,12 +584,12 @@ class OrderController extends Controller
                 Log::info($article->name.'. Cantidad: '.$article->pivot->amount.'. Notas: '.$article->pivot->notes);
             }
             
-            OrderHelper::attachArticles($cart, $order, $request->dolar_blue, $consultas);
-            OrderHelper::attachPromocionesVinoteca($cart, $order, $request->dolar_blue);
+            OrderHelper::attachArticles($cart, $order, $request->dolar_blue, $consultas, $recargo_web_ajustado);
+            OrderHelper::attachPromocionesVinoteca($cart, $order, $request->dolar_blue, $recargo_web_ajustado);
             // Los combos del carrito viajan al pedido igual que las promos (mision
             // combos-y-rangos-de-precio). Si esta base no tiene `order_combo` el helper no hace
             // nada y el pedido se crea como siempre.
-            OrderHelper::attachCombos($cart, $order);
+            OrderHelper::attachCombos($cart, $order, $recargo_web_ajustado);
 
             ReservaStockWebHelper::reservar_pedido($order);
 

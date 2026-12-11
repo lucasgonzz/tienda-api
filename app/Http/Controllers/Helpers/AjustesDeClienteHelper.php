@@ -220,6 +220,41 @@ class AjustesDeClienteHelper
             && (!empty($ajustes['descuentos']) || !empty($ajustes['recargos']));
     }
 
+    /** Hay un carrito con precios personales guardados y un esquema que puede corregirlos. */
+    public static function hay_ajustes_anteriores($cart): bool
+    {
+        return $cart->ajustes_de_cliente_aplicados && self::contrato_completo(self::esquema());
+    }
+
+    /** Recargo web de un carrito personalizado. Null mantiene la regla original de la tienda. */
+    public static function recargo_web($cart, ?array $ajustes = null): ?float
+    {
+        if (!self::tiene_ajustes($ajustes ?? self::del_comprador($cart->user_id))) {
+            return null;
+        }
+
+        $recargo = ContextoDeComercio::comercio($cart->user_id)?->online_configuration?->online_price_surchage;
+
+        return is_numeric($recargo) && (float) $recargo != 0.0 ? (float) $recargo : null;
+    }
+
+    /** Mismo importe unitario en el carrito, el pedido y la pasarela. */
+    public static function precio_web($precio, float $recargo): float
+    {
+        return round((float) $precio * (1 + $recargo / 100), 2);
+    }
+
+    /** Las cuatro tablas deben coexistir antes de aplicar un precio personalizado nuevo. */
+    private static function contrato_completo(array $esquema): bool
+    {
+        return !array_diff([
+            self::TABLA_DESCUENTOS,
+            self::TABLA_RECARGOS,
+            self::TABLA_DESCUENTOS_DEL_PEDIDO,
+            self::TABLA_RECARGOS_DEL_PEDIDO,
+        ], $esquema['tablas']);
+    }
+
     /**
      * El factor combinado: Π(1 − d/100) × Π(1 + r/100). 1 sin ajustes.
      *
@@ -579,12 +614,7 @@ class AjustesDeClienteHelper
            cada llamada, asi que no se le pregunta dos veces). */
         $esquema = self::esquema();
 
-        if (
-            !in_array(self::TABLA_DESCUENTOS, $esquema['tablas'], true)
-            || !in_array(self::TABLA_RECARGOS, $esquema['tablas'], true)
-            || !in_array(self::TABLA_DESCUENTOS_DEL_PEDIDO, $esquema['tablas'], true)
-            || !in_array(self::TABLA_RECARGOS_DEL_PEDIDO, $esquema['tablas'], true)
-        ) {
+        if (!self::contrato_completo($esquema)) {
             self::avisarUnaVez(
                 'tablas',
                 'AjustesDeClienteHelper: faltan tablas de cliente o de pedido. '
