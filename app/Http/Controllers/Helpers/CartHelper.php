@@ -853,12 +853,6 @@ class CartHelper {
         $escribio = false;
 
         try {
-            /* Lo barato primero: sin sesion de cuenta o sin cliente del ERP, 0 queries; sin
-               tablas, la medicion del esquema (cacheada entre requests). */
-            if (!AjustesDeClienteHelper::hayContrato()) {
-                return false;
-            }
-
             $ajustes = AjustesDeClienteHelper::del_comprador($cart->user_id);
 
             /* Sin ajustes vigentes no hay nada que gobernar. Ver el docblock. */

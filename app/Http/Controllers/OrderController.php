@@ -34,6 +34,7 @@ use App\Services\Zipnova\ZipnovaCotizadorService;
 use App\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
 class OrderController extends Controller
@@ -249,6 +250,13 @@ class OrderController extends Controller
      * @return \Illuminate\Http\Response|\Illuminate\Http\JsonResponse
      */
     private function guardar_pedido(Request $request, ?Cart $cart, ?callable $cobro = null) {
+        // En esquemas viejos la guarda de stock puede no abrir una transacción.
+        // Un pedido ajustado siempre necesita confirmar renglones y pivots de forma conjunta.
+        if ($cart && DB::transactionLevel() === 0
+            && AjustesDeClienteHelper::tiene_ajustes(AjustesDeClienteHelper::del_comprador($cart->user_id))) {
+            return DB::transaction(fn () => $this->guardar_pedido($request, Cart::lockForUpdate()->find($cart->id), $cobro));
+        }
+
         if (!$cart && $cobro) {
             return response()->json(['codigo' => 'carrito', 'message' => 'No encontramos tu carrito.'], 422);
         }
