@@ -191,6 +191,37 @@ class PedidoConAjustesTest extends TestCase
         }
     }
 
+    /** El comprador vuelve a revisar el importe cuando cambian sus condiciones durante el checkout. */
+    public function test_si_el_subtotal_personalizado_cambia_el_pedido_requiere_confirmacion_nueva()
+    {
+        $comprador = $this->compradorVinculado();
+        $descuento = $this->crearDescuento(10);
+        $this->vincular($comprador, [$descuento]);
+        $articulo = $this->crearArticulo(1000);
+        $this->actingAs($comprador, 'buyer');
+
+        $cart_id = $this->guardarCarrito([$this->lineaDelSpa($articulo)]);
+        DB::table('discounts')->where('id', $descuento)->update(['percentage' => 5]);
+        $this->olvidarMemorias();
+
+        $respuesta = $this->postJson('/api/orders', [
+            'cart_id' => $cart_id,
+            'commerce_id' => $this->comercio->id,
+            'subtotal_ajustado_esperado' => 900,
+        ]);
+
+        $order_id = DB::table('orders')->where('buyer_id', $comprador->id)->value('id');
+        if ($order_id) {
+            $this->anotar('orders', $order_id);
+        }
+
+        $respuesta->assertStatus(409)->assertJsonPath('codigo', 'subtotal_ajustado_cambio');
+        $this->assertSame(950.0, (float) $respuesta->json('cart.total'));
+        $this->assertNull($order_id);
+
+        $this->crearPedido($cart_id);
+    }
+
     /**
      * 🔴 El comerciante cambia el recargo DESPUES del ultimo guardado del carrito y ANTES del
      * pedido. El pedido tiene que salir coherente: renglones re-priceados con el 10% y el pivot con
