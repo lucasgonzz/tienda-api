@@ -35,6 +35,11 @@ use Illuminate\Support\Str;
  */
 trait ArmaAjustesDeCliente
 {
+    use ActivaExtensionDeAjustes;
+
+    /** Vínculo creado por el caso, para activar los ajustes solo en el comercio de prueba. */
+    private ?int $extension_de_ajustes = null;
+
     /** @var \App\User */
     protected $comercio;
 
@@ -57,6 +62,7 @@ trait ArmaAjustesDeCliente
 
         $this->comercio = User::first();
         $this->assertNotNull($this->comercio, 'La base del slot tiene que tener al menos un comercio sembrado.');
+        $this->extension_de_ajustes = $this->activarExtensionDeAjustes($this->comercio);
 
         /* Sin la extension de rangos por categoria: esa extension pisa el precio por otro camino
            y estos casos miden el camino comun. Si el comercio sembrado la tuviera, lo que se
@@ -65,6 +71,15 @@ trait ArmaAjustesDeCliente
             \App\Http\Controllers\Helpers\CommerceHelper::hasExtencion('lista_de_precios_por_rango_de_cantidad_vendida', null, $this->comercio->id),
             'El comercio sembrado del slot tiene la extension de rangos por categoria: estos casos no medirian el camino comun.'
         );
+    }
+
+    /** Quita únicamente el vínculo que creó el caso. */
+    protected function desactivarExtensionDeAjustes(): void
+    {
+        if ($this->extension_de_ajustes !== null) {
+            DB::table('extencion_empresa_user')->where('id', $this->extension_de_ajustes)->delete();
+            $this->extension_de_ajustes = null;
+        }
     }
 
     /**
@@ -473,6 +488,7 @@ trait ArmaAjustesDeCliente
     protected function limpiarAjustes()
     {
         $this->restaurarTablas();
+        $this->desactivarExtensionDeAjustes();
 
         $carritos = isset($this->creados['carts']) ? $this->creados['carts'] : [];
 

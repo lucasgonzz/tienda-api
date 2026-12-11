@@ -56,6 +56,7 @@ class PedidoConAjustesTest extends TestCase
         $this->actingAs($comprador, 'buyer');
 
         $cart_id = $this->guardarCarrito([$this->lineaDelSpa($articulo, 2)]);
+        $total_original = (float) DB::table('carts')->where('id', $cart_id)->value('total');
 
         $order_id = $this->crearPedido($cart_id);
 
@@ -65,6 +66,7 @@ class PedidoConAjustesTest extends TestCase
             'el renglon del pedido es el precio de la linea del carrito (+ el recargo online de siempre)'
         );
         $this->assertSame(1890.0, (float) DB::table('orders')->where('id', $order_id)->value('total'));
+        $this->assertSame($total_original, (float) DB::table('orders')->where('id', $order_id)->value('total'));
 
         $descuentos = DB::table(AjustesDeClienteHelper::TABLA_DESCUENTOS_DEL_PEDIDO)->where('order_id', $order_id)->get();
         $recargos = DB::table(AjustesDeClienteHelper::TABLA_RECARGOS_DEL_PEDIDO)->where('order_id', $order_id)->get();
@@ -76,6 +78,61 @@ class PedidoConAjustesTest extends TestCase
         $this->assertCount(1, $recargos);
         $this->assertSame($recargo, (int) $recargos[0]->surchage_id);
         $this->assertSame(5.0, (float) $recargos[0]->percentage);
+    }
+
+    /** La extensión apagada excluye los ajustes del catálogo, el carrito y el pedido. */
+    public function test_sin_extension_no_se_aplican_ajustes_en_un_pedido_nuevo()
+    {
+        $comprador = $this->compradorVinculado();
+        $this->vincular($comprador, [$this->crearDescuento(10)], [$this->crearRecargo(5)]);
+        $articulo = $this->crearArticulo(1000);
+        $this->actingAs($comprador, 'buyer');
+        $this->desactivarExtensionDeAjustes();
+
+        $linea = $this->lineaDelSpa($articulo, 2);
+        $cart_id = $this->guardarCarrito([$linea]);
+        $order_id = $this->crearPedido($cart_id);
+
+        $this->assertSame(1000.0, (float) $linea['final_price']);
+        $this->assertArrayNotHasKey('ajustes_de_cliente', $linea);
+        $this->assertSame(2000.0, (float) DB::table('orders')->where('id', $order_id)->value('total'));
+        $this->assertSame(0, DB::table(AjustesDeClienteHelper::TABLA_DESCUENTOS_DEL_PEDIDO)->where('order_id', $order_id)->count());
+        $this->assertSame(0, DB::table(AjustesDeClienteHelper::TABLA_RECARGOS_DEL_PEDIDO)->where('order_id', $order_id)->count());
+    }
+
+    /** Un error al guardar el segundo ajuste revierte también el pedido y el primer ajuste. */
+    public function test_el_pedido_y_sus_ajustes_se_guardan_juntos()
+    {
+        $comprador = $this->compradorVinculado();
+        $descuento = $this->crearDescuento(10);
+        $this->vincular($comprador, [$descuento], [$this->crearRecargo(5)]);
+        $articulo = $this->crearArticulo(1000);
+        $this->actingAs($comprador, 'buyer');
+        $cart_id = $this->guardarCarrito([$this->lineaDelSpa($articulo)]);
+        $this->olvidarMemorias();
+
+        DB::unprepared("CREATE TRIGGER prueba_ajustes_pedido BEFORE INSERT ON order_surchage
+            FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Falla simulada al guardar el recargo'");
+
+        try {
+            $respuesta = $this->postJson('/api/orders', [
+                'cart_id' => $cart_id,
+                'commerce_id' => $this->comercio->id,
+                'address' => 'San Martin 100',
+            ]);
+        } finally {
+            DB::unprepared('DROP TRIGGER IF EXISTS prueba_ajustes_pedido');
+            // Si el código falla la prueba, el tearDown igualmente limpia el pedido parcial.
+            $order_id = DB::table('orders')->where('buyer_id', $comprador->id)->value('id');
+            if ($order_id) {
+                $this->anotar('orders', $order_id);
+            }
+        }
+
+        $respuesta->assertStatus(500);
+        $this->assertNull($order_id);
+        $this->assertDatabaseHas('carts', ['id' => $cart_id, 'total' => 945]);
+        $this->assertDatabaseMissing('discount_order', ['discount_id' => $descuento]);
     }
 
     /**
