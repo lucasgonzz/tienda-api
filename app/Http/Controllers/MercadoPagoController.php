@@ -18,6 +18,7 @@ use App\Http\Controllers\Helpers\OnlinePaymentHelper;
 use App\Http\Controllers\Helpers\TarjetaMercadoPagoHelper;
 use App\Order;
 use App\PaymentMethod;
+use App\Services\Meta\MetaConversionesTiendaService;
 use App\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Http;
@@ -802,6 +803,14 @@ class MercadoPagoController extends Controller
                 $order->payment_id = $cart->payment_id;
                 $this->anotar_cobro_en_el_pedido($order, $cart, $pago);
                 $order->save();
+
+                // Purchase del servidor hacia la API de conversiones de Meta (mision meta-campanas-agente, E2): recien
+                // cuando el pago pasa a `approved` hay una compra. Un pago pendiente o rechazado no manda nada. Un
+                // pedido que ya mando su Purchase al crearse (o un webhook repetido) no lo duplica: lo frena el
+                // candado `orders.meta_purchase_enviado_at`. Sin pixel o token no encola nada; nunca cambia la respuesta.
+                if ($cart->payment_status === 'approved') {
+                    MetaConversionesTiendaService::programar_purchase_al_commit($order->id, $order->user_id);
+                }
             }
         }
 
