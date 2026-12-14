@@ -17,8 +17,9 @@ use Illuminate\Support\Facades\Schema;
  * `POST /api/meta/eventos`; el Purchase lo manda SÓLO el servidor, con el pedido real.
  *
  * Configuración por comercio (la crea empresa-api; este repo no tiene migraciones): columnas
- * `online_configurations.meta_pixel_id`, `meta_eventos_activos`, `meta_capi_token` (cifrado con la APP_KEY, que
- * en una tienda es la de empresa) y `meta_capi_test_event_code`, más `orders.meta_purchase_enviado_at` y
+ * `online_configurations.meta_pixel_id` y `meta_eventos_activos` (públicas) y, en la tabla propia
+ * `meta_conversiones_credenciales` (enmienda 17), `capi_token` (cifrado con la APP_KEY, que en una tienda es la de
+ * empresa) y `test_event_code`, más `orders.meta_purchase_enviado_at` y
  * `orders.meta_datos_navegador`. Cada columna nueva se consulta con `Schema::hasColumn` cacheado: con la base
  * sin migrar (empresa sin actualizar) no se manda nada y nada se rompe.
  *
@@ -42,6 +43,9 @@ class MetaConversionesTiendaService
 
     /** Forma válida de un id de píxel (la misma regla que aplica la SPA). */
     const REGEX_PIXEL = '/^[0-9]{8,20}$/';
+
+    /** Tabla de empresa-api con el token y el código de prueba de la API de conversiones (enmienda 17). */
+    const TABLA_DE_CREDENCIALES = 'meta_conversiones_credenciales';
 
     /**
      * Caché por proceso de `Schema::hasColumn` (clave `tabla.columna`): consultar el esquema en cada pedido
@@ -79,27 +83,77 @@ class MetaConversionesTiendaService
     }
 
     /**
-     * La fila de configuración de Meta del comercio, o null si la base no tiene las columnas o el comercio no
+     * True si la tabla existe en esta base (cacheado por proceso, igual que {@see columna_existe()}).
+     *
+     * @param string $tabla Nombre de la tabla.
+     * @return bool
+     */
+    public static function tabla_existe($tabla)
+    {
+        $clave = $tabla . '.*';
+
+        if (!array_key_exists($clave, self::$columnas)) {
+            try {
+                self::$columnas[$clave] = Schema::hasTable($tabla);
+            } catch (\Throwable $e) {
+                return false;
+            }
+        }
+
+        return self::$columnas[$clave];
+    }
+
+    /**
+     * La configuración de Meta del comercio, o null si la base no tiene el esquema del contrato o el comercio no
      * tiene configuración.
+     *
+     * Enmienda 17: lo público (`meta_pixel_id`, `meta_eventos_activos`) vive en `online_configurations`, pero el
+     * token y el código de prueba viven en la tabla propia `meta_conversiones_credenciales` (una fila por
+     * `online_configuration_id`), para que una tienda vieja —que serializa `online_configuration` entera— jamás los
+     * publique. Si falta la tabla o la fila, el token queda vacío y no se manda nada. Nunca se leen columnas de
+     * secretos de `online_configurations`.
      *
      * Se lee con `DB::table` (no con el modelo): no depende de `$hidden` ni de los casts, y el token queda en su
      * texto cifrado de la base hasta que se lo descifra a propósito.
      *
      * @param int $commerce_id `users.id` del dueño de la tienda.
-     * @return object|null Con `meta_pixel_id`, `meta_eventos_activos`, `meta_capi_token`, `meta_capi_test_event_code`.
+     * @return object|null Con `meta_pixel_id`, `meta_eventos_activos`, `meta_capi_token` y `meta_capi_test_event_code`
+     *         (estos dos, de la tabla de credenciales; null si no hay fila).
      */
     private function fila_de_configuracion($commerce_id)
     {
-        foreach (['meta_pixel_id', 'meta_eventos_activos', 'meta_capi_token', 'meta_capi_test_event_code'] as $columna) {
+        foreach (['meta_pixel_id', 'meta_eventos_activos'] as $columna) {
             if (!self::columna_existe('online_configurations', $columna)) {
                 return null;
             }
         }
 
-        return DB::table('online_configurations')
+        $configuracion = DB::table('online_configurations')
             ->where('user_id', $commerce_id)
-            ->select('meta_pixel_id', 'meta_eventos_activos', 'meta_capi_token', 'meta_capi_test_event_code')
+            ->select('id', 'meta_pixel_id', 'meta_eventos_activos')
             ->first();
+
+        if (!$configuracion) {
+            return null;
+        }
+
+        // Sin la tabla de credenciales (empresa sin actualizar) o sin su fila: no hay token.
+        $configuracion->meta_capi_token           = null;
+        $configuracion->meta_capi_test_event_code = null;
+
+        if (self::tabla_existe(self::TABLA_DE_CREDENCIALES)) {
+            $credenciales = DB::table(self::TABLA_DE_CREDENCIALES)
+                ->where('online_configuration_id', $configuracion->id)
+                ->orderBy('id', 'desc')
+                ->first();
+
+            if ($credenciales) {
+                $configuracion->meta_capi_token           = $credenciales->capi_token;
+                $configuracion->meta_capi_test_event_code = $credenciales->test_event_code;
+            }
+        }
+
+        return $configuracion;
     }
 
     /**

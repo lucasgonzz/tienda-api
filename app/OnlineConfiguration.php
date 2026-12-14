@@ -56,11 +56,10 @@ class OnlineConfiguration extends Model
         'reserva_stock_tienda_url',
         'reserva_stock_tienda_protocolo',
         'reserva_stock_erp_protocolo',
-        // API de conversiones de Meta (mision meta-campanas-agente, E2). El token (cifrado en la base por
-        // empresa-api) permite mandarle eventos falsos al pixel del comercio, y el codigo de eventos de prueba
-        // es de uso interno: ninguno de los dos puede salir en la respuesta PUBLICA de CommerceController@commerce.
-        // El pixel (meta_pixel_id) y el interruptor (meta_eventos_activos) SI viajan: tienda-spa los necesita.
-        // MetaConversionesTiendaService los lee de la base directo, no por este modelo.
+        // API de conversiones de Meta (mision meta-campanas-agente, E2). Desde la enmienda 17 el token y el codigo de
+        // prueba viven en la tabla meta_conversiones_credenciales y ya NO en online_configurations; estas dos
+        // columnas se siguen ocultando por si una base vieja las conserva (no estorba). El pixel (meta_pixel_id) y el
+        // interruptor (meta_eventos_activos) SI viajan: tienda-spa los necesita.
         'meta_capi_token',
         'meta_capi_test_event_code',
     ];
