@@ -275,10 +275,21 @@ class SerializacionDeSecretosTest extends TestCase
         $codigo_de_prueba = 'TEST-CENTINELA-98765';
 
         DB::table('online_configurations')->where('user_id', $comercio->id)->update([
-            'meta_pixel_id'             => '123456789012345',
-            'meta_eventos_activos'      => 1,
-            'meta_capi_token'           => \Illuminate\Support\Facades\Crypt::encryptString($token_en_claro),
-            'meta_capi_test_event_code' => $codigo_de_prueba,
+            'meta_pixel_id'        => '123456789012345',
+            'meta_eventos_activos' => 1,
+        ]);
+
+        // Enmienda 17: el token y el código de prueba viven en la tabla propia, por online_configuration_id.
+        $configuracion_id = DB::table('online_configurations')->where('user_id', $comercio->id)->value('id');
+
+        DB::table('meta_conversiones_credenciales')->where('online_configuration_id', $configuracion_id)->delete();
+        DB::table('meta_conversiones_credenciales')->insert([
+            'online_configuration_id' => $configuracion_id,
+            'user_id'                 => $comercio->id,
+            'capi_token'              => \Illuminate\Support\Facades\Crypt::encryptString($token_en_claro),
+            'test_event_code'         => $codigo_de_prueba,
+            'created_at'              => now(),
+            'updated_at'              => now(),
         ]);
 
         $respuesta = $this->json('GET', '/api/commerce/'.$comercio->id)->assertStatus(200);
@@ -289,9 +300,9 @@ class SerializacionDeSecretosTest extends TestCase
         $respuesta->assertJsonPath('commerce.online_configuration.meta_eventos_activos', true);
 
         // Lo que no puede salir: ni la clave, ni el valor en claro, ni el texto cifrado de la base.
-        $cifrado = DB::table('online_configurations')->where('user_id', $comercio->id)->value('meta_capi_token');
+        $cifrado = DB::table('meta_conversiones_credenciales')->where('online_configuration_id', $configuracion_id)->value('capi_token');
 
-        foreach (['meta_capi_token', 'meta_capi_test_event_code', $token_en_claro, $codigo_de_prueba, $cifrado] as $prohibido) {
+        foreach (['meta_capi_token', 'meta_capi_test_event_code', 'capi_token', 'test_event_code', 'meta_conversiones_credenciales', $token_en_claro, $codigo_de_prueba, $cifrado] as $prohibido) {
             $this->assertStringNotContainsString($prohibido, $crudo, 'La respuesta publica del comercio no puede incluir '.$prohibido);
         }
     }

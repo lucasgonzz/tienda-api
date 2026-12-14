@@ -17,6 +17,9 @@ use Tests\Fakes\HttpFactorySinSalida;
  *
  * ── Contrato que fijan estos helpers (E2.3 del PLAN) ───────────────────────────────────────────
  *
+ *  - (Enmienda 17: el token y el código de prueba ya NO están en online_configurations sino en la tabla
+ *    `meta_conversiones_credenciales`, por `online_configuration_id`; `configurar_meta()` acepta las claves
+ *    `meta_capi_token` y `meta_capi_test_event_code` en `$cambios` y las escribe ahí.)
  *  - Las columnas `online_configurations.meta_pixel_id`, `meta_eventos_activos`, `meta_capi_token`
  *    (texto CIFRADO con `Crypt::encryptString`, igual que el cast `encrypted` de empresa-api) y
  *    `meta_capi_test_event_code`, y `orders.meta_purchase_enviado_at`, las crea empresa-api. Este
@@ -67,10 +70,12 @@ trait ConMetaFalseado
      */
     protected function configurar_meta($comercio_id, array $cambios = [])
     {
+        // Enmienda 17: el token y el código de prueba viven en la tabla propia, no en online_configurations.
         $this->assertTrue(
-            \Illuminate\Support\Facades\Schema::hasColumn('online_configurations', 'meta_capi_token')
+            \Illuminate\Support\Facades\Schema::hasTable('meta_conversiones_credenciales')
+            && \Illuminate\Support\Facades\Schema::hasColumn('online_configurations', 'meta_pixel_id')
             && \Illuminate\Support\Facades\Schema::hasColumn('orders', 'meta_purchase_enviado_at'),
-            'La base de testing no tiene las columnas del contrato E2 (ver .mision/columnas-contrato-e2.sql).'
+            'La base de testing no tiene el contrato E2 (ver .mision/columnas-contrato-e2.sql).'
         );
 
         // Existe la fila de configuración del comercio (la crea el ERP; acá la crea el test si falta).
@@ -78,12 +83,28 @@ trait ConMetaFalseado
             \App\OnlineConfiguration::create(['user_id' => $comercio_id]);
         }
 
+        // Lo secreto va a la tabla nueva; lo público, a online_configurations.
+        $secretos = [
+            'capi_token'      => array_key_exists('meta_capi_token', $cambios) ? $cambios['meta_capi_token'] : Crypt::encryptString(self::$TOKEN_DE_PRUEBA),
+            'test_event_code' => array_key_exists('meta_capi_test_event_code', $cambios) ? $cambios['meta_capi_test_event_code'] : null,
+        ];
+
+        unset($cambios['meta_capi_token'], $cambios['meta_capi_test_event_code']);
+
         DB::table('online_configurations')->where('user_id', $comercio_id)->update(array_merge([
-            'meta_pixel_id'             => self::$PIXEL_DE_PRUEBA,
-            'meta_eventos_activos'      => 1,
-            'meta_capi_token'           => Crypt::encryptString(self::$TOKEN_DE_PRUEBA),
-            'meta_capi_test_event_code' => null,
+            'meta_pixel_id'        => self::$PIXEL_DE_PRUEBA,
+            'meta_eventos_activos' => 1,
         ], $cambios));
+
+        $configuracion_id = DB::table('online_configurations')->where('user_id', $comercio_id)->value('id');
+
+        DB::table('meta_conversiones_credenciales')->where('online_configuration_id', $configuracion_id)->delete();
+        DB::table('meta_conversiones_credenciales')->insert(array_merge($secretos, [
+            'online_configuration_id' => $configuracion_id,
+            'user_id'                 => $comercio_id,
+            'created_at'              => now(),
+            'updated_at'              => now(),
+        ]));
     }
 
     /**
