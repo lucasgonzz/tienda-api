@@ -78,4 +78,13 @@ return [
         'guzzle_ca_bundle' => env('ANDREANI_GUZZLE_CA_BUNDLE', ''),
     ],
 
+    // API de conversiones de Meta (misión meta-campanas-agente, ETAPA E2). Acá NO hay credenciales: cada comercio
+    // carga su píxel y su token en la configuración de la tienda (empresa) y viajan por la base compartida.
+    // Mismo bloque de versión que el admin y empresa-api.
+    'meta' => [
+        'graph_version' => env('META_GRAPH_VERSION', 'v24.0'),
+        // Segundos que se espera a Meta: el envío corre después de la respuesta, pero un worker colgado es un worker menos.
+        'timeout'       => (int) env('META_TIMEOUT', 5),
+    ],
+
 ];

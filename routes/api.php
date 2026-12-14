@@ -259,6 +259,14 @@ Route::post('buyer-tracking/events', 'BuyerTrackingController@store')
 	->middleware('throttle:60,1')
 	->withoutMiddleware('throttle:api');
 
+// Relé de los eventos del píxel de Meta (misión meta-campanas-agente, E2): el navegador manda ViewContent, AddToCart e
+// InitiateCheckout con sendBeacon (text/plain, sin X-XSRF-TOKEN: ver VerifyCsrfToken) y el servidor los reenvía a la API
+// de conversiones con el MISMO event_id que el fbq, para que Meta los deduplique. El Purchase NO pasa por acá (422): lo
+// manda el servidor con el pedido real. Cubo de 120 por minuto propio, como buyer-tracking.
+Route::post('meta/eventos', 'MetaEventosController@store')
+	->middleware('throttle:120,1')
+	->withoutMiddleware('throttle:api');
+
 
 /*
 |--------------------------------------------------------------------------

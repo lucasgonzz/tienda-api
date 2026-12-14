@@ -28,6 +28,8 @@ use App\Jobs\AvisarPedidoAlAsistente;
 use App\Jobs\BroadcastOrderCreated;
 use App\Jobs\SendOrderEmails;
 use App\Order;
+use App\PaymentMethod;
+use App\Services\Meta\MetaConversionesTiendaService;
 use App\Services\Andreani\AndreaniCotizadorService;
 use App\Services\Envios\CotizadorDeEnviosService;
 use App\Services\Zipnova\ZipnovaCotizadorService;
@@ -580,6 +582,12 @@ class OrderController extends Controller
         	// el carrito tiene una (vacio si no: el create de siempre no cambia).
         	$atributos_de_direccion));
 
+            // Datos del navegador del comprador (IP, user agent y el campo opcional `meta` de la SPA) para el
+            // Purchase de la API de conversiones de Meta (mision meta-campanas-agente, E2). El webhook de Mercado
+            // Pago lo manda mas tarde desde los servidores de MP y necesita el user agent de ACA. Sin la columna
+            // (empresa sin actualizar) no hace nada, y nunca tira.
+            MetaConversionesTiendaService::guardar_datos_del_navegador($order->id, $request);
+
             Log::info('order address:');
             Log::info($order->address);
 
@@ -695,6 +703,26 @@ class OrderController extends Controller
                     \Illuminate\Support\Facades\DB::afterCommit($dispatchAvisoAlAsistente);
                 } else {
                     $dispatchAvisoAlAsistente();
+                }
+            } catch (\Throwable $ignored) {
+                // Error auxiliar: no modificar el resultado del pedido persistido.
+            }
+
+            // Purchase del servidor hacia la API de conversiones de Meta (mision meta-campanas-agente, E2).
+            //
+            // Va DESPUES de los mails, el broadcast y el aviso al asistente (el comprador, la pantalla del comercio y
+            // el asistente van primero) y con el mismo patron afterCommit: el job lee el pedido ya commiteado. Sale
+            // con event_id `cc-pedido-<id>`, el mismo que el fbq de la pagina de gracias, y el candado
+            // `orders.meta_purchase_enviado_at` garantiza un solo Purchase por pedido.
+            //
+            // Un pedido de Checkout Pro (tipo MercadoPago) se crea ANTES de pagar: no hay compra todavia. Ese lo manda
+            // el webhook cuando el pago pasa a `approved`. El cobro con tarjeta (`$cobro`) ya viene aprobado.
+            // Sin pixel, token o `meta_eventos_activos` no se encola nada; nunca tira ni cambia la respuesta.
+            try {
+                $metodo_del_pedido = $order->payment_method_id ? PaymentMethod::with('type')->find($order->payment_method_id) : null;
+
+                if ($cobro || !CuotasMercadoPagoHelper::es_mercado_pago($metodo_del_pedido)) {
+                    MetaConversionesTiendaService::programar_purchase_al_commit($order->id, $order->user_id);
                 }
             } catch (\Throwable $ignored) {
                 // Error auxiliar: no modificar el resultado del pedido persistido.
