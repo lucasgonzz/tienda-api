@@ -54,5 +54,15 @@ class VerifyCsrfToken extends Middleware
          * test que fija que /api/carts siga devolviendo 419 con Origin y sin token.
          */
         'api/buyer-tracking/*',
+
+        /*
+         * Relé de los eventos del píxel de Meta (misión meta-campanas-agente, E2).
+         * Mismo motivo que la línea de arriba: el SPA lo manda con navigator.sendBeacon, que no puede
+         * mandar X-XSRF-TOKEN, y sin esta excepción todo evento moriría con un 419 en silencio.
+         * Es seguro: la ruta es pública (como todo routes/api.php), sólo acepta ViewContent, AddToCart
+         * e InitiateCheckout, no toca cuentas ni plata y lo peor que logra un abuso es ruido en el
+         * Administrador de eventos del comercio (acotado por throttle:120,1).
+         */
+        'api/meta/eventos',
     ];
 }
