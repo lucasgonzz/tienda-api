@@ -207,7 +207,7 @@ class PurchaseDelServidorTest extends TestCase
         $this->falsear_meta_y_mercado_pago();
 
         list($respuesta) = $this->pedir_pedido($this->metodo_efectivo, ['meta' => [
-            'fbp'              => 'fb.1.1765700000000.1234567890',
+            'fbp'              => 'fb.1.1765700000000.9081726354',
             'fbc'              => 'fb.1.1765700000000.AbCdEfGhIjKlMnOp',
             'event_source_url' => 'https://tienda.test/finalizar-compra',
         ]]);
@@ -238,7 +238,7 @@ class PurchaseDelServidorTest extends TestCase
         $this->afirmar_datos_hasheados_de_juan($evento);
         $this->assertSame(self::IP_DEL_COMPRADOR, $evento['user_data']['client_ip_address']);
         $this->assertSame(self::USER_AGENT_DEL_COMPRADOR, $evento['user_data']['client_user_agent']);
-        $this->assertSame('fb.1.1765700000000.1234567890', $evento['user_data']['fbp']);
+        $this->assertSame('fb.1.1765700000000.9081726354', $evento['user_data']['fbp']);
         $this->assertSame('fb.1.1765700000000.AbCdEfGhIjKlMnOp', $evento['user_data']['fbc']);
 
         $this->afirmar_token_bien_enviado($pedidos[0], self::$TOKEN_DE_PRUEBA);
