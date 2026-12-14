@@ -154,6 +154,8 @@ class SerializacionDeSecretosTest extends TestCase
             'clave_eliminar_article', 'base_de_datos',
             // Lo que ComercioCity le cobra al cliente, en la vidriera del cliente.
             'precio_por_cuenta', 'precio_plan', 'total_a_pagar', 'total_mensualidad',
+            // Misión meta-campanas-agente (E2-CA3): el token de la API de conversiones de Meta y el código de eventos de prueba.
+            'meta_capi_token', 'meta_capi_test_event_code',
         ];
 
         foreach ($prohibidas as $columna) {
@@ -246,6 +248,50 @@ class SerializacionDeSecretosTest extends TestCase
         $crudo = $this->json('GET', '/api/commerce/'.$comercio->id)->assertStatus(200)->getContent();
 
         foreach (['CL0009999', '400009999', '400008888', 'usuario-secreto-andreani', 'clave-secreta-andreani', 'access_token', 'platform_user_id', 'contrato_domicilio', 'contrato_sucursal'] as $prohibido) {
+            $this->assertStringNotContainsString($prohibido, $crudo, 'La respuesta publica del comercio no puede incluir '.$prohibido);
+        }
+    }
+
+    /**
+     * Misión meta-campanas-agente (E2-CA3, 14/12/2026): el comercio carga su píxel de Meta y el token de la API
+     * de conversiones en la configuración de la tienda (columnas que crea empresa-api). El píxel y el interruptor
+     * "mandar eventos a Meta" SÍ viajan por el endpoint público (la SPA los necesita para inyectar `fbq`); el token
+     * y el código de eventos de prueba NUNCA: con el token cualquiera podría mandarle eventos falsos al píxel del
+     * comercio.
+     *
+     * Con valores centinela reales (no con columnas nulas), para que un `$hidden` que falte se vea aunque el
+     * modelo serialice la clave. Método agregado al final: no toca ninguna aserción de los tests de arriba.
+     */
+    public function test_el_endpoint_publico_del_comercio_manda_el_pixel_pero_no_el_token_de_meta()
+    {
+        $comercio = User::first();
+        $this->assertNotNull($comercio);
+
+        if (!OnlineConfiguration::where('user_id', $comercio->id)->exists()) {
+            OnlineConfiguration::create(['user_id' => $comercio->id]);
+        }
+
+        $token_en_claro = 'EAAG-CENTINELA-TOKEN-CAPI-12345';
+        $codigo_de_prueba = 'TEST-CENTINELA-98765';
+
+        DB::table('online_configurations')->where('user_id', $comercio->id)->update([
+            'meta_pixel_id'             => '123456789012345',
+            'meta_eventos_activos'      => 1,
+            'meta_capi_token'           => \Illuminate\Support\Facades\Crypt::encryptString($token_en_claro),
+            'meta_capi_test_event_code' => $codigo_de_prueba,
+        ]);
+
+        $respuesta = $this->json('GET', '/api/commerce/'.$comercio->id)->assertStatus(200);
+        $crudo     = $respuesta->getContent();
+
+        // Lo que la SPA necesita para prender el pixel: viaja, con el tipo que fija el contrato (boolean).
+        $respuesta->assertJsonPath('commerce.online_configuration.meta_pixel_id', '123456789012345');
+        $respuesta->assertJsonPath('commerce.online_configuration.meta_eventos_activos', true);
+
+        // Lo que no puede salir: ni la clave, ni el valor en claro, ni el texto cifrado de la base.
+        $cifrado = DB::table('online_configurations')->where('user_id', $comercio->id)->value('meta_capi_token');
+
+        foreach (['meta_capi_token', 'meta_capi_test_event_code', $token_en_claro, $codigo_de_prueba, $cifrado] as $prohibido) {
             $this->assertStringNotContainsString($prohibido, $crudo, 'La respuesta publica del comercio no puede incluir '.$prohibido);
         }
     }
