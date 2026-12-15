@@ -6,6 +6,7 @@ use App\Article;
 use App\Bodega;
 use App\Brand;
 use App\Cepa;
+use App\Http\Controllers\Helpers\SegmentoDeFichaHelper;
 use App\PromocionVinoteca;
 use App\SubCategory;
 
@@ -179,12 +180,18 @@ class SeoSitemap
      */
     private function agregarFicha($modelo)
     {
-        if (trim((string) $modelo->slug) === '') {
+        /* Un articulo sin slug existe como `~<id>` (regla unica de SegmentoDeFichaHelper) y tiene que
+           estar en el sitemap para que Google lo descubra; una promocion sin slug no tiene ficha. */
+        if ($modelo instanceof Article) {
+            $segmento = SegmentoDeFichaHelper::segmento($modelo);
+        } else if (trim((string) $modelo->slug) !== '') {
+            $segmento = $modelo->slug;
+        } else {
             return;
         }
         $imagenes = $this->ctx->imagenes($modelo);
         $this->agregar(
-            SeoContexto::path(['articulos', $modelo->slug, $this->ctx->commerce->id]),
+            SeoContexto::path(['articulos', $segmento, $this->ctx->commerce->id]),
             $modelo->updated_at,
             count($imagenes) ? $imagenes[0] : null
         );
