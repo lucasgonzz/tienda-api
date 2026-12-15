@@ -8,7 +8,6 @@ use App\Brand;
 use App\Category;
 use App\Cepa;
 use App\Http\Controllers\Helpers\ArticleHelper;
-use App\Http\Controllers\Helpers\DescripcionPorCanalHelper;
 use App\Http\Controllers\Helpers\SegmentoDeFichaHelper;
 use App\PromocionVinoteca;
 use App\SubCategory;
@@ -224,7 +223,9 @@ class SeoPaginas
         $descripcion = SeoContexto::textoPlano($ctx->config->meta_description);
         if ($descripcion === '') {
             $top = $categorias->sortByDesc('articulos_online')->take(5)->pluck('name')->all();
-            $descripcion = $ctx->nombre.': tienda online.';
+            /* Con ciudad cargada la home lo dice ("…: tienda online en Córdoba."); sin ciudad el texto es el de siempre. */
+            $localidad = $ctx->localidad();
+            $descripcion = $ctx->nombre.': tienda online'.($localidad !== '' ? ' en '.$localidad : '').'.';
             if (count($top)) {
                 $descripcion .= ' '.implode(', ', $top).'.';
             }
@@ -233,7 +234,8 @@ class SeoPaginas
         $descripcion = SeoContexto::cortar($descripcion);
 
         $main = '<h1>'.e($ctx->nombre).'</h1>'
-            .'<p>'.e($descripcion).'</p>';
+            .'<p>'.e($descripcion).'</p>'
+            .$this->seccionDeEntregas('Cómo comprar');
         if ($articulos->count()) {
             $main .= '<section><h2>Últimos ingresados</h2>'.SeoHtml::listaDeFichas($ctx, $articulos).'</section>';
         }
@@ -246,7 +248,7 @@ class SeoPaginas
             SeoContexto::paraCompartir($ctx->logo(), true),
             self::INDEX,
             'website',
-            [$this->jsonLdStore(), $this->jsonLdWebSite()],
+            [$this->jsonLdStore($descripcion), $this->jsonLdWebSite()],
             $this->cuerpo($main)
         );
     }
@@ -439,11 +441,15 @@ class SeoPaginas
         $total = $filtro($this->filtroOnline(Article::query())->checkStock())->count();
         $articulos = $this->listado($filtro, self::FICHAS_EN_UN_LISTADO);
 
+        /* La localidad (si hay) va despues del comercio: "Tintos en Vinoteca, Córdoba: …". */
+        $localidad = $ctx->localidad();
+        $en_el_comercio = $nombre.' en '.$ctx->nombre.($localidad !== '' ? ', '.$localidad : '');
+
         $texto = SeoContexto::textoPlano($texto);
         if ($texto !== '') {
-            $descripcion = $nombre.' en '.$ctx->nombre.': '.$texto;
+            $descripcion = $en_el_comercio.': '.$texto;
         } else {
-            $descripcion = $nombre.' en '.$ctx->nombre.': '.$total.' '.($total === 1 ? 'producto' : 'productos').'.';
+            $descripcion = $en_el_comercio.': '.$total.' '.($total === 1 ? 'producto' : 'productos').'.';
             $primeros = $articulos->take(4)->pluck('name')->all();
             if (count($primeros)) {
                 $descripcion .= ' '.implode(', ', $primeros).'…';
@@ -539,6 +545,7 @@ class SeoPaginas
                 'cepa:id,name',
                 'category:id,name',
                 'sub_category:id,name,category_id',
+                'condition:id,name',
             ]);
         if ($ctx->precioPublico()) {
             $query->with('price_types');
@@ -577,6 +584,7 @@ class SeoPaginas
                     'cepa:id,name',
                     'category:id,name',
                     'sub_category:id,name,category_id',
+                    'condition:id,name',
                 ]);
             if ($ctx->precioPublico()) {
                 $query_por_id->with('price_types');
@@ -610,36 +618,9 @@ class SeoPaginas
         }
         $titulo .= ' | '.$ctx->nombre;
 
-        /* Lo mismo que pinta components/article/components/Description.vue: cada descripcion
-           con su titulo y su contenido (que puede traer HTML del editor del ERP). */
-        /* Mision descripcion-articulo-por-canal: si la ficha tiene descripcion resuelta (HTML de Tienda online, o
-           Categoria manual, que puede ser ''), es la unica que dice la pagina: ni filas ni `descripcion` antigua. Con
-           null (fuente rows o legado) sigue el camino de siempre. */
-        $resuelta = DescripcionPorCanalHelper::resolver($articulo->getAttributes());
-
-        if (!is_null($resuelta)) {
-            $texto_largo = SeoContexto::textoConRenglones($resuelta);
-        } else {
-            $renglones = [];
-            foreach ($articulo->descriptions as $descripcion) {
-                $renglones[] = SeoContexto::textoPlano($descripcion->title);
-                $renglones[] = SeoContexto::textoConRenglones($descripcion->content);
-            }
-            $texto_largo = trim(implode("\n", array_filter($renglones, function ($r) { return $r !== ''; })));
-        }
-
-        /* 🔴 Respaldo: el campo "Descripcion" del articulo (columna `articles.descripcion`, texto
-           libre del ERP). La ficha visible de tienda-spa (helpers/descripcion_articulo.js) lo usa
-           cuando el articulo no tiene NINGUNA descripcion con titulo, y esta capa tiene que decir
-           lo mismo que la pagina: si no, Google y WhatsApp veian la descripcion generica de un
-           articulo que en la tienda si tiene descripcion. Va SOLO si lo anterior quedo vacio (con
-           descripciones con titulo, el texto suelto no se usa, igual que en la pagina).
-           Se lee sin select de columnas a proposito (ver arriba): la base de un cliente con una
-           version anterior a la columna no la tiene, el atributo falta y se lee como null, o sea
-           que en ese caso el respaldo simplemente no se activa. */
-        if (is_null($resuelta) && $texto_largo === '') {
-            $texto_largo = SeoContexto::textoConRenglones($articulo->descripcion);
-        }
+        /* El texto largo (descripcion por canal -> filas -> campo `descripcion`) sale de SeoProducto, que lo
+           comparte con el catalogo para IA y el feed. */
+        $texto_largo = SeoProducto::textoLargo($articulo);
         $texto_plano = SeoContexto::textoPlano($texto_largo);
 
         $descripcion = $texto_plano !== ''
@@ -676,11 +657,29 @@ class SeoPaginas
         if (trim((string) $articulo->bar_code) !== '') {
             $producto['sku'] = trim((string) $articulo->bar_code);
         }
-        if (!is_null($articulo->brand) && trim((string) $articulo->brand->name) !== '') {
-            $producto['brand'] = ['@type' => 'Brand', 'name' => $articulo->brand->name];
+        /* GTIN: solo si el codigo cargado lo es de verdad (largo, verificador, sin prefijo interno). */
+        $gtin = SeoProducto::gtin($articulo->bar_code);
+        if (!is_null($gtin)) {
+            $producto['gtin'] = $gtin;
+        }
+        /* Marca: la marca del articulo o, si no tiene, su bodega (un vino se identifica por la bodega). */
+        $marca = SeoProducto::marca($articulo);
+        if (!is_null($marca)) {
+            $producto['brand'] = ['@type' => 'Brand', 'name' => $marca];
+        }
+        $categoria_texto = SeoProducto::categoriaTexto($articulo);
+        if (!is_null($categoria_texto)) {
+            $producto['category'] = $categoria_texto;
+        }
+        $propiedades = [];
+        foreach (SeoProducto::propiedades($articulo) as $propiedad) {
+            $propiedades[] = ['@type' => 'PropertyValue', 'name' => $propiedad[0], 'value' => $propiedad[1]];
+        }
+        if (count($propiedades)) {
+            $producto['additionalProperty'] = $propiedades;
         }
         if (!is_null($precio)) {
-            $producto['offers'] = self::oferta($precio, $ctx->hayStock($articulo), $canonica);
+            $producto['offers'] = self::oferta($precio, $ctx->hayStock($articulo), $canonica, SeoProducto::condicion($articulo), $ctx->nombre);
         }
 
         $main = SeoHtml::migas($migas)
@@ -702,6 +701,10 @@ class SeoPaginas
         if (!is_null($articulo->cepa) && trim((string) $articulo->cepa->name) !== '') {
             $main .= '<p>Cepa: <a href="'.e($ctx->url(SeoContexto::path(['inicio', 'cepa', SeoContexto::slugRuta($articulo->cepa->name)]))).'">'.e($articulo->cepa->name).'</a></p>';
         }
+        /* Donde se compra y que ofrece el comercio: envio/retiro (si hay algo configurado) y quien vende. */
+        $main .= $this->seccionDeEntregas('Envío y retiro');
+        $localidad = $ctx->localidad();
+        $main .= '<p>Vendido por '.e($ctx->nombre).($localidad !== '' ? ' en '.e($localidad) : '').'.</p>';
         if ($texto_largo !== '') {
             $main .= '<section><h2>Descripción</h2>'.SeoHtml::parrafos($texto_largo).'</section>';
         }
@@ -766,7 +769,7 @@ class SeoPaginas
             $producto['image'] = [$imagen];
         }
         if (!is_null($precio)) {
-            $producto['offers'] = self::oferta($precio, $ctx->hayStock($promocion), $canonica);
+            $producto['offers'] = self::oferta($precio, $ctx->hayStock($promocion), $canonica, 'new', $ctx->nombre);
         }
 
         $main = SeoHtml::migas($migas)
@@ -1080,14 +1083,12 @@ class SeoPaginas
      * @param  SeoContexto  $ctx
      * @return array|null  ['calle' => string, 'ciudad' => string, 'provincia' => string]
      */
-    private static function direccion(SeoContexto $ctx)
+    static function direccion(SeoContexto $ctx)
     {
-        $direcciones = $ctx->commerce->addresses;
-        if (!count($direcciones)) {
+        $sucursal = self::sucursalPrincipal($ctx);
+        if (is_null($sucursal)) {
             return null;
         }
-        $principal = $direcciones->first(function ($d) { return (int) $d->default_address === 1; });
-        $sucursal = $principal ?? $direcciones->first();
 
         $partes = [
             'calle'     => trim((string) $sucursal->street_number),
@@ -1098,6 +1099,66 @@ class SeoPaginas
             return null;
         }
         return $partes;
+    }
+
+    /**
+     * La sucursal principal del comercio: la marcada `default_address` o, si ninguna lo esta, la
+     * primera. Es la unica que se publica (direccion, localidad y coordenadas salen de la misma).
+     *
+     * @param  SeoContexto  $ctx
+     * @return \App\Address|null
+     */
+    private static function sucursalPrincipal(SeoContexto $ctx)
+    {
+        $direcciones = $ctx->commerce->addresses;
+        if (!count($direcciones)) {
+            return null;
+        }
+        $principal = $direcciones->first(function ($d) { return (int) $d->default_address === 1; });
+        return $principal ?? $direcciones->first();
+    }
+
+    /**
+     * Las coordenadas de la sucursal principal para `geo` y `hasMap`, o null si no hay unas
+     * publicables: tienen que ser numericas, estar en rango (latitud +-90, longitud +-180) y no
+     * ser (0, 0), que es lo que queda cuando el comercio no cargo la ubicacion.
+     *
+     * @param  SeoContexto  $ctx
+     * @return array{0: float, 1: float}|null  [latitud, longitud]
+     */
+    static function coordenadas(SeoContexto $ctx)
+    {
+        $sucursal = self::sucursalPrincipal($ctx);
+        if (is_null($sucursal) || !is_numeric($sucursal->lat) || !is_numeric($sucursal->lng)) {
+            return null;
+        }
+
+        $latitud = round((float) $sucursal->lat, 7);
+        $longitud = round((float) $sucursal->lng, 7);
+        if (abs($latitud) > 90 || abs($longitud) > 180 || ($latitud == 0 && $longitud == 0)) {
+            return null;
+        }
+        return [$latitud, $longitud];
+    }
+
+    /**
+     * <section><h2>{titulo}</h2><ul><li>…</li></ul></section> con los renglones de entrega del
+     * comercio (SeoContexto::entregas()), o '' si no hay ninguno.
+     *
+     * @param  string  $titulo
+     * @return string  HTML ya escapado.
+     */
+    private function seccionDeEntregas($titulo)
+    {
+        $renglones = $this->ctx->entregas();
+        if (!count($renglones)) {
+            return '';
+        }
+        $items = '';
+        foreach ($renglones as $renglon) {
+            $items .= '<li>'.e($renglon).'</li>';
+        }
+        return '<section><h2>'.e($titulo).'</h2><ul>'.$items.'</ul></section>';
     }
 
     /**
@@ -1114,29 +1175,34 @@ class SeoPaginas
     }
 
     /**
-     * "<nombre> en <company>. Comprá online con envío o retiro en el local.", con el precio si
-     * es publico.
+     * "<nombre> en <company>[, <localidad>]. Comprá online con envío o retiro en el local.", con
+     * el precio si es publico. Publica (sin `private`) para que el feed de Google la use cuando
+     * un articulo no tiene texto propio.
      *
      * @param  string  $nombre
      * @param  float|null  $precio
      * @return string
      */
-    private function descripcionGenerica($nombre, $precio)
+    function descripcionGenerica($nombre, $precio)
     {
         $texto = $nombre;
         if (!is_null($precio)) {
             $texto .= ' a '.SeoContexto::formatearPrecio($precio);
         }
-        return $texto.' en '.$this->ctx->nombre.'. Comprá online con envío o retiro en el local.';
+        /* Con ciudad cargada va despues del comercio; sin ella el texto es el de siempre (byte a byte). */
+        $localidad = $this->ctx->localidad();
+        return $texto.' en '.$this->ctx->nombre.($localidad !== '' ? ', '.$localidad : '').'. Comprá online con envío o retiro en el local.';
     }
 
     /**
      * @param  float  $precio
      * @param  bool  $hay_stock
      * @param  string  $url
+     * @param  string  $condicion  new | used | refurbished (SeoProducto::condicion()).
+     * @param  string  $vendedor  Nombre publico del comercio.
      * @return array
      */
-    private static function oferta($precio, $hay_stock, $url)
+    private static function oferta($precio, $hay_stock, $url, $condicion, $vendedor)
     {
         return [
             '@type'         => 'Offer',
@@ -1144,6 +1210,8 @@ class SeoPaginas
             'priceCurrency' => 'ARS',
             'availability'  => $hay_stock ? 'https://schema.org/InStock' : 'https://schema.org/OutOfStock',
             'url'           => $url,
+            'itemCondition' => SeoProducto::urlDeCondicion($condicion),
+            'seller'        => ['@type' => 'Organization', 'name' => $vendedor],
         ];
     }
 
@@ -1170,9 +1238,13 @@ class SeoPaginas
     }
 
     /**
+     * El Store de la home: nombre, logo, contacto, direccion, y lo que ayuda a ubicarlo y
+     * confirmarlo (redes, coordenadas, mapa, zona de servicio, descripcion).
+     *
+     * @param  string  $descripcion  La descripcion de la home (la misma del <meta description>).
      * @return array
      */
-    private function jsonLdStore()
+    private function jsonLdStore($descripcion)
     {
         $ctx = $this->ctx;
         $store = [
@@ -1206,6 +1278,24 @@ class SeoPaginas
                 $postal['addressRegion'] = $direccion['provincia'];
             }
             $store['address'] = $postal;
+            /* Zona de servicio: la ciudad de la sucursal (si la hay). */
+            if ($direccion['ciudad'] !== '') {
+                $store['areaServed'] = ['@type' => 'City', 'name' => $direccion['ciudad']];
+            }
+        }
+        if (trim($descripcion) !== '') {
+            $store['description'] = $descripcion;
+        }
+        $redes = $ctx->redes();
+        if (count($redes)) {
+            $store['sameAs'] = array_values($redes);
+        }
+        $coordenadas = self::coordenadas($ctx);
+        if (!is_null($coordenadas)) {
+            $store['geo'] = ['@type' => 'GeoCoordinates', 'latitude' => $coordenadas[0], 'longitude' => $coordenadas[1]];
+            /* Decimales sin ceros de relleno: "-31.4201" y no "-31.4201000". */
+            $punto = rtrim(rtrim(number_format($coordenadas[0], 7, '.', ''), '0'), '.').','.rtrim(rtrim(number_format($coordenadas[1], 7, '.', ''), '0'), '.');
+            $store['hasMap'] = 'https://www.google.com/maps/search/?api=1&query='.$punto;
         }
         return $store;
     }

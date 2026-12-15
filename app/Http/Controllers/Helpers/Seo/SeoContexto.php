@@ -4,7 +4,9 @@ namespace App\Http\Controllers\Helpers\Seo;
 
 use App\Http\Controllers\Helpers\ArticleHelper;
 use App\Http\Controllers\Helpers\CommerceHelper;
+use App\Services\Envios\CotizadorDeEnviosService;
 use App\User;
+use Illuminate\Support\Facades\Cache;
 
 /**
  * Todo lo que una respuesta SEO necesita saber del comercio, resuelto UNA vez por request
@@ -50,6 +52,9 @@ class SeoContexto
 
     /** @var string  Nombre publico del comercio (company_name, o name si no tiene). */
     public $nombre;
+
+    /** Segundos que se cachea lo que cuesta calcular de las entregas (envio por correo). */
+    const CACHE_DE_ENTREGAS = 600;
 
     /** @var bool|null  Memo de precio_publico(). */
     private $precio_publico = null;
@@ -415,6 +420,129 @@ class SeoContexto
             $logo = $this->absolutizarImagen($this->commerce->hosting_image_url);
         }
         return $logo;
+    }
+
+    /**
+     * La localidad del comercio para los textos: la ciudad de la sucursal principal (la misma
+     * que elige SeoPaginas::direccion(): la marcada `default_address` o la primera), y si la
+     * provincia existe y es distinta de la ciudad, "Ciudad, Provincia". Sin ciudad devuelve ''
+     * (la provincia sola no ubica a nadie, mismo criterio que la direccion del Store).
+     *
+     * 🔴 La misma regla esta escrita en tienda-spa (src/helpers/localidad_comercio.js) para las
+     * descripciones que arma la SPA: si se cambia aca, se cambia alla.
+     *
+     * @return string
+     */
+    function localidad()
+    {
+        $direccion = SeoPaginas::direccion($this);
+        if (is_null($direccion) || $direccion['ciudad'] === '') {
+            return '';
+        }
+
+        $localidad = $direccion['ciudad'];
+        if ($direccion['provincia'] !== '' && mb_strtolower($direccion['provincia'], 'UTF-8') !== mb_strtolower($localidad, 'UTF-8')) {
+            $localidad .= ', '.$direccion['provincia'];
+        }
+        return $localidad;
+    }
+
+    /**
+     * Los perfiles del comercio en redes que se pueden publicar como `sameAs` y en el footer:
+     * solo los que son una URL http(s) valida (la base trae cargas como 'htts://instagram.com').
+     *
+     * @return array<string, string>  Clave 'instagram' / 'facebook' => URL, en ese orden. Solo las validas.
+     */
+    function redes()
+    {
+        $redes = [];
+        foreach (['instagram', 'facebook'] as $red) {
+            $url = trim((string) $this->config->{$red});
+            if ($url !== '' && preg_match('/^https?:\/\//i', $url) && filter_var($url, FILTER_VALIDATE_URL)) {
+                $redes[$red] = $url;
+            }
+        }
+        return $redes;
+    }
+
+    /**
+     * ¿Un flag de la configuracion online esta activo? Mismo criterio que `flag_activo` de la SPA:
+     * 1, '1' o true (la base devuelve enteros o cadenas segun el driver).
+     *
+     * @param  mixed  $valor
+     * @return bool
+     */
+    static function flagActivo($valor)
+    {
+        return $valor === 1 || $valor === '1' || $valor === true;
+    }
+
+    /**
+     * Los renglones de "Envio y retiro" que la tienda ofrece, en el mismo orden y con las mismas
+     * condiciones que components/article/components/data/Envio.vue. Nada configurado -> [].
+     *
+     *   - `has_delivery` activo             -> "Envíos a domicilio."
+     *   - envio por correo (Zipnova/Andreani) -> "Envíos por correo." (+ " Envío gratis desde $ X." si hay umbral)
+     *   - `retiro_por_local` activo         -> "Retiro gratis por el local[: <direccion>]." (o "por nuestro depósito")
+     *
+     * Lo unico que cuesta consultas es la disponibilidad del correo (tablas de Zipnova/Andreani):
+     * eso se cachea 10 minutos por comercio. Los flags y la direccion salen de lo que el contexto
+     * ya tiene cargado, asi que un cambio de configuracion se ve al instante y la ficha no suma
+     * consultas (guarda CA16b).
+     *
+     * @return array<int, string>
+     */
+    function entregas()
+    {
+        $renglones = [];
+
+        if (self::flagActivo($this->config->has_delivery)) {
+            $renglones[] = 'Envíos a domicilio.';
+        }
+
+        $correo = $this->correo();
+        if ($correo['envios_correo']) {
+            $texto = 'Envíos por correo.';
+            if (is_numeric($correo['envio_gratis_desde']) && (float) $correo['envio_gratis_desde'] > 0) {
+                $texto .= ' Envío gratis desde '.self::formatearPrecio((float) $correo['envio_gratis_desde']).'.';
+            }
+            $renglones[] = $texto;
+        }
+
+        if (self::flagActivo($this->config->retiro_por_local)) {
+            $texto = self::flagActivo($this->config->leyenda_retiro_deposito)
+                ? 'Retiro gratis por nuestro depósito'
+                : 'Retiro gratis por el local';
+            $direccion = SeoPaginas::direccionEnTexto($this);
+            if ($direccion !== '') {
+                $texto .= ': '.$direccion;
+            }
+            $renglones[] = $texto.'.';
+        }
+
+        return $renglones;
+    }
+
+    /**
+     * Si el comercio ofrece envio por correo y desde que monto es gratis, cacheado
+     * CACHE_DE_ENTREGAS segundos. Si el servicio de envios falla o cambia de forma se degrada a
+     * "sin correo": la capa SEO nunca puede romper una pagina por esto.
+     *
+     * @return array{envios_correo: bool, envio_gratis_desde: float|int|string|null}
+     */
+    private function correo()
+    {
+        return Cache::remember('seo:entregas:'.$this->commerce->id, self::CACHE_DE_ENTREGAS, function () {
+            try {
+                $disponibilidad = CotizadorDeEnviosService::disponibilidad_publica($this->commerce->id);
+            } catch (\Throwable $e) {
+                $disponibilidad = [];
+            }
+            return [
+                'envios_correo'      => !empty($disponibilidad['envios_correo']),
+                'envio_gratis_desde' => $disponibilidad['envios_correo_config']['envio_gratis_desde'] ?? null,
+            ];
+        });
     }
 
     /**
