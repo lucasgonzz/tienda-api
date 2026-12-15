@@ -9,6 +9,7 @@ use App\Http\Controllers\Helpers\Seo\SeoLlms;
 use App\Http\Controllers\Helpers\Seo\SeoPaginas;
 use App\Http\Controllers\Helpers\Seo\SeoSitemap;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
 
 /**
@@ -146,6 +147,13 @@ class SeoController extends Controller
      * Lo comun a los tres textos para maquinas: arma el contexto (404 JSON si el comercio no tiene
      * tienda), genera el texto una vez por hora y comercio + sitio, y lo devuelve con su Content-Type.
      *
+     * 🔴 Privacidad: la cache es publica (la clave no lleva identidad) y ArticleHelper::checkPriceTypes()
+     * lee el comprador de la sesion (`Auth('buyer')`): con un comprador logueado el texto saldria con SUS
+     * precios (lista del cliente, ofertas personales) y quedaria en la cache para el siguiente anonimo.
+     * Por eso, si hay un comprador autenticado, el texto se genera en el momento y NO se lee ni se
+     * escribe la cache (se eligio esto en vez de forzar el contexto anonimo: no toca los helpers de
+     * precios que comparten todos los endpoints). La cache solo contiene texto anonimo.
+     *
      * @param  \Illuminate\Http\Request  $request
      * @param  int|string  $commerce_id
      * @param  string  $tipo  Parte de la clave de cache: llms | llms-full | feed-google.
@@ -158,6 +166,11 @@ class SeoController extends Controller
         $ctx = $this->contexto($request, $commerce_id);
         if (is_null($ctx)) {
             return response()->json(['message' => 'El comercio no tiene tienda online.'], 404);
+        }
+
+        /* Comprador logueado: respuesta propia, sin tocar la cache publica (ver la nota de privacidad). */
+        if (Auth::guard('buyer')->check()) {
+            return response($generar($ctx), 200, ['Content-Type' => $content_type]);
         }
 
         $clave = 'seo:'.$tipo.':'.$ctx->commerce->id.':'.md5($ctx->sitio);
