@@ -3,10 +3,13 @@
 namespace App\Http\Controllers;
 
 use App\Http\Controllers\Helpers\Seo\SeoContexto;
+use App\Http\Controllers\Helpers\Seo\SeoFeedGoogle;
 use App\Http\Controllers\Helpers\Seo\SeoImagenCompartir;
+use App\Http\Controllers\Helpers\Seo\SeoLlms;
 use App\Http\Controllers\Helpers\Seo\SeoPaginas;
 use App\Http\Controllers\Helpers\Seo\SeoSitemap;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
 
 /**
@@ -32,6 +35,9 @@ class SeoController extends Controller
 {
     /** Segundos de cache del sitemap. seo.php lo cachea ademas 6 h de su lado. */
     const CACHE_DEL_SITEMAP = 3600;
+
+    /** Segundos de cache de llms.txt, llms-full.txt y el feed de Google (seo.php los cachea 1 h mas de su lado). */
+    const CACHE_DE_TEXTOS = 3600;
 
     /**
      * GET /api/seo/pagina/{commerce_id}?ruta=<path>&sitio=<origen>
@@ -82,6 +88,97 @@ class SeoController extends Controller
         });
 
         return response($xml, 200, ['Content-Type' => 'application/xml; charset=UTF-8']);
+    }
+
+    /**
+     * GET /api/seo/llms/{commerce_id}?sitio=<origen>
+     *
+     * La guia en markdown para asistentes de IA (mision tienda-seo-ia). Cacheada una hora por
+     * comercio + sitio, como el sitemap.
+     *
+     * @param  \Illuminate\Http\Request  $request
+     * @param  int|string  $commerce_id
+     * @return \Illuminate\Http\Response|\Illuminate\Http\JsonResponse
+     */
+    function llms(Request $request, $commerce_id)
+    {
+        return $this->textoCacheado($request, $commerce_id, 'llms', 'text/plain; charset=UTF-8', function ($ctx) {
+            return (new SeoLlms($ctx))->indice();
+        });
+    }
+
+    /**
+     * GET /api/seo/llms-full/{commerce_id}?sitio=<origen>
+     *
+     * El catalogo completo en markdown (hasta SeoLlms::TOPE_DE_PRODUCTOS productos), cacheado una
+     * hora por comercio + sitio. Es el endpoint mas pesado de la capa SEO: por eso la cache y el
+     * throttle propio de la ruta.
+     *
+     * @param  \Illuminate\Http\Request  $request
+     * @param  int|string  $commerce_id
+     * @return \Illuminate\Http\Response|\Illuminate\Http\JsonResponse
+     */
+    function llmsFull(Request $request, $commerce_id)
+    {
+        return $this->textoCacheado($request, $commerce_id, 'llms-full', 'text/plain; charset=UTF-8', function ($ctx) {
+            return (new SeoLlms($ctx))->catalogoCompleto();
+        });
+    }
+
+    /**
+     * GET /api/seo/feed-google/{commerce_id}?sitio=<origen>
+     *
+     * El feed RSS 2.0 para Google Merchant Center, cacheado una hora por comercio + sitio (el
+     * precio puede quedar hasta 2 h viejo contando la cache de seo.php; Merchant ademas coteja
+     * contra la ficha).
+     *
+     * @param  \Illuminate\Http\Request  $request
+     * @param  int|string  $commerce_id
+     * @return \Illuminate\Http\Response|\Illuminate\Http\JsonResponse
+     */
+    function feedGoogle(Request $request, $commerce_id)
+    {
+        return $this->textoCacheado($request, $commerce_id, 'feed-google', 'application/xml; charset=UTF-8', function ($ctx) {
+            return (new SeoFeedGoogle($ctx))->generar();
+        });
+    }
+
+    /**
+     * Lo comun a los tres textos para maquinas: arma el contexto (404 JSON si el comercio no tiene
+     * tienda), genera el texto una vez por hora y comercio + sitio, y lo devuelve con su Content-Type.
+     *
+     * 🔴 Privacidad: la cache es publica (la clave no lleva identidad) y ArticleHelper::checkPriceTypes()
+     * lee el comprador de la sesion (`Auth('buyer')`): con un comprador logueado el texto saldria con SUS
+     * precios (lista del cliente, ofertas personales) y quedaria en la cache para el siguiente anonimo.
+     * Por eso, si hay un comprador autenticado, el texto se genera en el momento y NO se lee ni se
+     * escribe la cache (se eligio esto en vez de forzar el contexto anonimo: no toca los helpers de
+     * precios que comparten todos los endpoints). La cache solo contiene texto anonimo.
+     *
+     * @param  \Illuminate\Http\Request  $request
+     * @param  int|string  $commerce_id
+     * @param  string  $tipo  Parte de la clave de cache: llms | llms-full | feed-google.
+     * @param  string  $content_type
+     * @param  callable  $generar  Recibe el SeoContexto y devuelve el texto.
+     * @return \Illuminate\Http\Response|\Illuminate\Http\JsonResponse
+     */
+    private function textoCacheado(Request $request, $commerce_id, $tipo, $content_type, callable $generar)
+    {
+        $ctx = $this->contexto($request, $commerce_id);
+        if (is_null($ctx)) {
+            return response()->json(['message' => 'El comercio no tiene tienda online.'], 404);
+        }
+
+        /* Comprador logueado: respuesta propia, sin tocar la cache publica (ver la nota de privacidad). */
+        if (Auth::guard('buyer')->check()) {
+            return response($generar($ctx), 200, ['Content-Type' => $content_type]);
+        }
+
+        $clave = 'seo:'.$tipo.':'.$ctx->commerce->id.':'.md5($ctx->sitio);
+        $texto = Cache::remember($clave, self::CACHE_DE_TEXTOS, function () use ($ctx, $generar) {
+            return $generar($ctx);
+        });
+
+        return response($texto, 200, ['Content-Type' => $content_type]);
     }
 
     /**

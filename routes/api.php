@@ -80,6 +80,21 @@ Route::get('/seo/sitemap/{commerce_id}', 'SeoController@sitemap')
 	->where('commerce_id', '[0-9]+')
 	->middleware('throttle:30,1,seo-sitemap')
 	->withoutMiddleware('throttle:api');
+// Mision tienda-seo-ia: los textos para asistentes de IA (llms.txt y catalogo completo) y el feed de
+// Google Merchant Center. Los sirve seo.php como /llms.txt, /llms-full.txt y /feed/google.xml. El
+// catalogo y el feed recorren todos los articulos (van cacheados 1 h): throttle mas bajo que `pagina`.
+Route::get('/seo/llms/{commerce_id}', 'SeoController@llms')
+	->where('commerce_id', '[0-9]+')
+	->middleware('throttle:30,1,seo-llms')
+	->withoutMiddleware('throttle:api');
+Route::get('/seo/llms-full/{commerce_id}', 'SeoController@llmsFull')
+	->where('commerce_id', '[0-9]+')
+	->middleware('throttle:20,1,seo-llms-full')
+	->withoutMiddleware('throttle:api');
+Route::get('/seo/feed-google/{commerce_id}', 'SeoController@feedGoogle')
+	->where('commerce_id', '[0-9]+')
+	->middleware('throttle:20,1,seo-feed-google')
+	->withoutMiddleware('throttle:api');
 
 // Nav
 Route::get('/articles/names/{commerce_id}',

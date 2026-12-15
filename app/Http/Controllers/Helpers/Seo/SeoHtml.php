@@ -92,6 +92,12 @@ class SeoHtml
             $html .= '<p>'.e($direccion).'</p>';
         }
 
+        /* Perfiles en redes validos, con rel="me" (el comercio declara que son suyos). */
+        $nombres_de_redes = ['instagram' => 'Instagram', 'facebook' => 'Facebook'];
+        foreach ($ctx->redes() as $red => $url) {
+            $html .= '<p><a href="'.e($url).'" rel="me">'.$nombres_de_redes[$red].'</a></p>';
+        }
+
         $items = '';
         foreach (self::INSTITUCIONALES as $path => $texto) {
             $items .= '<li><a href="'.e($ctx->url($path)).'">'.e($texto).'</a></li>';
