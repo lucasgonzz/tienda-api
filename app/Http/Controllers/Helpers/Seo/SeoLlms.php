@@ -44,6 +44,9 @@ class SeoLlms
     /** @var SeoCatalogo */
     private $catalogo;
 
+    /**
+     * @param  SeoContexto  $ctx  El contexto del comercio (sitio, configuracion y reglas de precio).
+     */
     function __construct(SeoContexto $ctx)
     {
         $this->ctx = $ctx;

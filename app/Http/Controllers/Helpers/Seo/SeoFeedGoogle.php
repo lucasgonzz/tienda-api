@@ -38,6 +38,9 @@ class SeoFeedGoogle
     /** @var SeoCatalogo */
     private $catalogo;
 
+    /**
+     * @param  SeoContexto  $ctx  El contexto del comercio (sitio, configuracion y reglas de precio).
+     */
     function __construct(SeoContexto $ctx)
     {
         $this->ctx = $ctx;
@@ -106,10 +109,10 @@ class SeoFeedGoogle
             .'<g:id>'.self::xml($articulo->id).'</g:id>'
             .'<title>'.self::xml($titulo).'</title>'
             .'<description>'.self::xml($descripcion).'</description>'
-            .'<link>'.self::xml(SeoPaginas::urlFicha($ctx, $articulo)).'</link>'
-            .'<g:image_link>'.self::xml($imagenes[0]).'</g:image_link>';
+            .'<link>'.self::xml(SeoSitemap::uriAscii(SeoPaginas::urlFicha($ctx, $articulo))).'</link>'
+            .'<g:image_link>'.self::xml(SeoSitemap::uriAscii($imagenes[0])).'</g:image_link>';
         foreach (array_slice($imagenes, 1, self::IMAGENES_ADICIONALES) as $adicional) {
-            $xml .= '<g:additional_image_link>'.self::xml($adicional).'</g:additional_image_link>';
+            $xml .= '<g:additional_image_link>'.self::xml(SeoSitemap::uriAscii($adicional)).'</g:additional_image_link>';
         }
         $xml .= '<g:availability>'.($ctx->hayStock($articulo) ? 'in_stock' : 'out_of_stock').'</g:availability>'
             .'<g:price>'.number_format($precio, 2, '.', '').' ARS</g:price>'
@@ -137,6 +140,8 @@ class SeoFeedGoogle
 
     /**
      * Texto seguro para XML: sin caracteres de control no permitidos y con las entidades escapadas.
+     * ENT_SUBSTITUTE cambia un byte UTF-8 invalido por U+FFFD: sin el, htmlspecialchars devuelve ''
+     * y el campo (titulo, descripcion) saldria vacio.
      *
      * @param  mixed  $texto
      * @return string
@@ -144,6 +149,6 @@ class SeoFeedGoogle
     private static function xml($texto)
     {
         $texto = preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F]/', '', (string) $texto);
-        return htmlspecialchars($texto, ENT_XML1 | ENT_QUOTES, 'UTF-8');
+        return htmlspecialchars($texto, ENT_XML1 | ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
     }
 }
