@@ -4,7 +4,9 @@ namespace App\Http\Controllers\Helpers\Seo;
 
 use App\Article;
 use App\Http\Controllers\Helpers\ArticleHelper;
+use App\Http\Controllers\Helpers\ReservaStockWebHelper;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 /**
@@ -29,6 +31,12 @@ class SeoCatalogo
 {
     /** Articulos por tanda. */
     const TANDA = 500;
+
+    /**
+     * Atributo (no persistido) con el stock disponible ya calculado por tanda cuando la reserva de
+     * stock de pedidos web esta activa. SeoContexto::hayStock() lo prefiere al accesor `stock`.
+     */
+    const ATRIBUTO_STOCK = 'stock_disponible_seo';
 
     /** Segundos que se recuerda la lista de columnas de `articles` (cambia solo con una actualizacion del ERP). */
     const CACHE_DE_COLUMNAS = 3600;
@@ -116,6 +124,7 @@ class SeoCatalogo
             if ($precio_publico) {
                 ArticleHelper::checkPriceTypes($articulos);
             }
+            $this->precalcularStock($articulos);
             foreach ($articulos as $articulo) {
                 if ($entregados >= $tope) {
                     return false;
@@ -127,6 +136,39 @@ class SeoCatalogo
         });
 
         return $entregados;
+    }
+
+    /**
+     * Con la reserva de stock de pedidos web activa, el accesor `Article::stock` hace UNA consulta
+     * por articulo (ReservaStockWebHelper::stock_articulo): miles por regeneracion. Aca se calcula
+     * el disponible de toda la tanda en UNA consulta con la MISMA expresion SQL que usa el accesor
+     * (ReservaStockWebHelper::expresion_articulo) y se deja en ATRIBUTO_STOCK para hayStock().
+     *
+     * No hace nada (y el accesor sigue mandando) si la reserva esta inactiva —el accesor devuelve la
+     * columna sin consultar— o si es el cliente con deposito fijo que Article::getStockAttribute()
+     * resuelve aparte, para no diverger de el.
+     *
+     * @param  \Illuminate\Support\Collection  $articulos  La tanda, con `id` cargado.
+     * @return void
+     */
+    private function precalcularStock($articulos)
+    {
+        if (!$articulos->count() || env('APP_URL') == 'https://api.golonorte.com.ar'
+            || !ReservaStockWebHelper::activa($this->ctx->config)) {
+            return;
+        }
+
+        /* id => disponible (null = stock sin control), con la expresion del accesor. */
+        $disponibles = DB::table('articles')
+            ->whereIn('id', $articulos->pluck('id')->all())
+            ->select('id')
+            ->selectRaw(ReservaStockWebHelper::expresion_articulo('articles', $this->ctx->commerce->id).' AS disponible')
+            ->pluck('disponible', 'id');
+
+        foreach ($articulos as $articulo) {
+            $disponible = $disponibles->get($articulo->id);
+            $articulo->setAttribute(self::ATRIBUTO_STOCK, is_null($disponible) ? null : (float) $disponible);
+        }
     }
 
     /**

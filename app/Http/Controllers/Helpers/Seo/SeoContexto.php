@@ -277,7 +277,11 @@ class SeoContexto
         if ($this->config->ignorar_stock) {
             return true;
         }
-        $stock = $modelo->stock;
+        /* Con la reserva activa el catalogo ya trae el disponible calculado por tanda
+           (SeoCatalogo::precalcularStock): evita la consulta por articulo del accesor `stock`. */
+        $stock = array_key_exists(SeoCatalogo::ATRIBUTO_STOCK, $modelo->getAttributes())
+            ? $modelo->getAttribute(SeoCatalogo::ATRIBUTO_STOCK)
+            : $modelo->stock;
         if (is_null($stock)) {
             return !$this->config->stock_null_equal_0;
         }
