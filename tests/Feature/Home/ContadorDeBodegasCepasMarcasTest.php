@@ -205,7 +205,7 @@ class ContadorDeBodegasCepasMarcasTest extends TestCase
         $alfa = $this->marca($this->comercio, 'Alfa');
         $this->conImagen($this->articulo($this->comercio, ['brand_id' => $zeta]));
         $this->conImagen($this->articulo($this->comercio, ['brand_id' => $alfa]));
-        $this->conImagen($this->articulo($this->comercio, ['brand_id' => $alfa]))->delete();
+        $this->conImagen($this->articulo($this->comercio, ['brand_id' => $alfa, 'deleted_at' => now()]));
 
         // Probar los dos cruces posibles entre la titularidad de un artículo y la de su marca.
         $otro_comercio = $this->comercioConTienda();
