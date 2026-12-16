@@ -220,6 +220,8 @@ class SeoPaginas
             return $query;
         }, self::FICHAS_EN_LA_HOME);
 
+        // El título de portada es opcional y puede faltar en bases previas a la migración del ERP.
+        $titulo_seo = SeoContexto::textoPlano($ctx->config->home_seo_title ?? null);
         $descripcion = SeoContexto::textoPlano($ctx->config->meta_description);
         if ($descripcion === '') {
             $top = $categorias->sortByDesc('articulos_online')->take(5)->pluck('name')->all();
@@ -242,7 +244,7 @@ class SeoPaginas
 
         return self::pagina(
             200,
-            $ctx->nombre,
+            $titulo_seo !== '' ? $titulo_seo : $ctx->nombre,
             $descripcion,
             $ctx->url('/'),
             SeoContexto::paraCompartir($ctx->logo(), true),
@@ -617,13 +619,17 @@ class SeoPaginas
             $titulo .= ' - '.$articulo->bodega->name;
         }
         $titulo .= ' | '.$ctx->nombre;
+        // Son campos propios de la tienda online. Las columnas pueden faltar en bases anteriores.
+        $titulo_seo = SeoContexto::textoPlano($articulo->online_store_seo_title ?? null);
+        $descripcion_seo = SeoContexto::textoPlano($articulo->online_store_seo_description ?? null);
 
         /* El texto largo (descripcion por canal -> filas -> campo `descripcion`) sale de SeoProducto, que lo
            comparte con el catalogo para IA y el feed. */
         $texto_largo = SeoProducto::textoLargo($articulo);
         $texto_plano = SeoContexto::textoPlano($texto_largo);
 
-        $descripcion = $texto_plano !== ''
+        // Product se basa en la ficha visible, con su descripción habitual si el cuerpo no tiene texto propio.
+        $descripcion_ficha = $texto_plano !== ''
             ? SeoContexto::cortar($texto_plano)
             : SeoContexto::cortar($this->descripcionGenerica($articulo->name, $precio));
 
@@ -653,7 +659,7 @@ class SeoPaginas
         } else if (!is_null($imagen)) {
             $producto['image'] = [$imagen];
         }
-        $producto['description'] = $texto_plano !== '' ? SeoContexto::cortar($texto_plano, 5000, 4995) : $descripcion;
+        $producto['description'] = $texto_plano !== '' ? SeoContexto::cortar($texto_plano, 5000, 4995) : $descripcion_ficha;
         if (trim((string) $articulo->bar_code) !== '') {
             $producto['sku'] = trim((string) $articulo->bar_code);
         }
@@ -712,13 +718,14 @@ class SeoPaginas
 
         $similares = $this->similares($articulo);
         if ($similares->count()) {
-            $main .= '<section><h2>Productos relacionados</h2>'.SeoHtml::listaDeFichas($ctx, $similares).'</section>';
+            // Mantiene los enlaces a la vista y evita usar el texto de otra ficha en el fragmento de Google.
+            $main .= '<section data-nosnippet><h2>Productos relacionados</h2>'.SeoHtml::listaDeFichas($ctx, $similares).'</section>';
         }
 
         return self::pagina(
             200,
-            $titulo,
-            $descripcion,
+            $titulo_seo !== '' ? $titulo_seo : $titulo,
+            $descripcion_seo !== '' ? SeoContexto::cortar($descripcion_seo) : $descripcion_ficha,
             $canonica,
             SeoContexto::paraCompartir($imagen) ?? SeoContexto::paraCompartir($ctx->logo(), true),
             self::INDEX,
