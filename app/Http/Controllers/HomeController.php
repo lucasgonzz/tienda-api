@@ -159,24 +159,24 @@ class HomeController extends Controller
     {
         CatalogoPorListaHelper::fijar_el_comercio($commerce_id);
 
-        /* 🔴 El numero es EL DEL LISTADO (mision contadores-bodegas-cepas-marcas-subcategorias,
-           17/10/2026): un articulo cuenta si `articlesFromBrand()` lo mostraria, o sea si pasa
-           `checkOnline()` (publicado, con imagen si la tienda la exige, y de la lista del comprador) y
-           `checkStock()`. Se cuenta UNA vez y las marcas que quedan en 0 no se devuelven (decision de
-           Lucas, 17/10/2026). Antes el `whereHas` filtraba pero el `withCount` sin lista restringida
-           era pelado, y la marca decia mas de lo que despues aparecia. */
-        $brands = Brand::where('user_id', $commerce_id)
-            ->withCount(['articles' => function ($query) use ($commerce_id) {
-                $query->where('user_id', $commerce_id)
-                    ->checkOnline()
-                    ->checkStock();
-            }])
-            ->orderBy('name', 'ASC')
-            ->get()
-            ->filter(function ($brand) {
-                return $brand->articles_count > 0;
-            })
-            ->values();
+        // Agrupar una sola vez el catálogo que el comprador puede ver según las mismas reglas del listado.
+        $article_counts = Article::query()
+            ->select('articles.brand_id')
+            ->selectRaw('COUNT(*) AS articles_count')
+            ->where('articles.user_id', $commerce_id)
+            ->whereNotNull('articles.brand_id')
+            ->checkOnline()
+            ->checkStock()
+            ->groupBy('articles.brand_id');
+
+        // La unión devuelve sólo marcas del comercio que tienen al menos un artículo elegible.
+        $brands = Brand::query()
+            ->select('brands.*', 'article_counts.articles_count')
+            ->joinSub($article_counts, 'article_counts', 'article_counts.brand_id', '=', 'brands.id')
+            ->where('brands.user_id', $commerce_id)
+            ->withCasts(['articles_count' => 'integer'])
+            ->orderBy('brands.name', 'ASC')
+            ->get();
 
         return response()->json(['brands' => $brands], 200);
     }
