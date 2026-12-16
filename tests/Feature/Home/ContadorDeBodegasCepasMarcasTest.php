@@ -7,6 +7,7 @@ use App\Bodega;
 use App\Cepa;
 use App\OnlineConfiguration;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Facades\DB;
 use Tests\Feature\CatalogoPorLista\ArmaCatalogoPorLista;
 use Tests\TestCase;
 
@@ -187,6 +188,49 @@ class ContadorDeBodegasCepasMarcasTest extends TestCase
         $this->assertSame(
             $this->cantidadDelListado('/api/articles/from-brand/'.$d['marca'][0].'/a-z/'.$this->comercio->id),
             (int) $marcas['Marca Mixta']['articles_count']
+        );
+    }
+
+    /**
+     * El endpoint agrupa los artículos elegibles una vez por marca y conserva el orden y los conteos enteros.
+     *
+     * @return void
+     */
+    public function test_las_marcas_cuentan_en_una_agregacion_agrupada_por_marca()
+    {
+        $this->armar(0, 0);
+
+        // Crear las marcas en orden inverso al que debe devolver la API.
+        $zeta = $this->marca($this->comercio, 'Zeta');
+        $alfa = $this->marca($this->comercio, 'Alfa');
+        $this->conImagen($this->articulo($this->comercio, ['brand_id' => $zeta]));
+        $this->conImagen($this->articulo($this->comercio, ['brand_id' => $alfa]));
+        $this->conImagen($this->articulo($this->comercio, ['brand_id' => $alfa]))->delete();
+
+        // Probar los dos cruces posibles entre la titularidad de un artículo y la de su marca.
+        $otro_comercio = $this->comercioConTienda();
+        $otra_marca = $this->marca($otro_comercio, 'Otra marca');
+        $this->conImagen($this->articulo($otro_comercio, ['brand_id' => $alfa]));
+        $this->conImagen($this->articulo($this->comercio, ['brand_id' => $otra_marca]));
+
+        // Registrar las consultas del pedido real para distinguir una agregación de una subconsulta por fila.
+        $consultas = [];
+        DB::listen(function ($consulta) use (&$consultas) {
+            $consultas[] = str_replace('`', '', $consulta->sql);
+        });
+        $marcas = $this->json('GET', '/api/brands/'.$this->comercio->id)->assertOk()->json('brands');
+
+        $this->assertSame(['Alfa', 'Marca Mixta', 'Zeta'], array_column($marcas, 'name'));
+        $this->assertSame([1, 1, 1], array_column($marcas, 'articles_count'));
+
+        // Una sola consulta arma la lista y la une al conteo agrupado por marca.
+        $consultas_de_marcas = array_values(array_filter($consultas, function ($sql) {
+            return preg_match('/\bfrom\s+brands\b/i', $sql);
+        }));
+        $this->assertCount(1, $consultas_de_marcas);
+        $this->assertMatchesRegularExpression(
+            '/\bjoin\s*\(\s*select\b.*\bgroup\s+by\s+articles\.brand_id\b/is',
+            $consultas_de_marcas[0]
         );
     }
 
