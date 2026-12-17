@@ -178,6 +178,18 @@ class Article extends Model
         return $query;
     }
     
+    /**
+     * Pone primero los articulos con stock cuando la tienda muestra los agotados. La logica vive
+     * en `StockPrimeroHelper::ordenar()`; sin esa configuracion la consulta queda intacta.
+     *
+     * @param  \Illuminate\Database\Eloquent\Builder  $query
+     * @param  int|string|null  $commerce_id  Comercio de la pagina. Sin el, el del request.
+     * @return \Illuminate\Database\Eloquent\Builder
+     */
+    function scopeStockPrimero($query, $commerce_id = null) {
+        return \App\Http\Controllers\Helpers\StockPrimeroHelper::ordenar($query, $commerce_id);
+    }
+
     function bodega() {
         return $this->belongsTo(Bodega::class);
     }

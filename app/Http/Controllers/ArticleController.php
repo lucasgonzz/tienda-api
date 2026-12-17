@@ -482,6 +482,8 @@ class ArticleController extends Controller {
         $articles = $articles->checkOnline()
                             ->checkStock()
                             ->withAll()
+                            // Los artículos con stock van primero.
+                            ->stockPrimero()
                             ->paginate(12);
         if ($selection !== null) {
             $articles->appends(request()->only(['vehicle_model_id', 'vehicle_year', 'vehicle_version_id']));

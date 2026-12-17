@@ -33,6 +33,8 @@ class HomeController extends Controller
                             ->orderBy('created_at', 'DESC')
                             ->where('status', 'active');
         VehicleCompatibilityHelper::apply($last_uploads, $commerce_id, $selection);
+        // Los artículos con stock van primero (va último: antepone el orden a los ya puestos).
+        $last_uploads->stockPrimero();
 
         if (str_contains(env('APP_URL'), 'truvari')) {
             $last_uploads = $last_uploads->paginate(10);
@@ -141,7 +143,8 @@ class HomeController extends Controller
         // Aplicar el vehículo también en el catálogo ordenado y sus páginas siguientes.
         $selection = VehicleCompatibilityHelper::selection(request(), $commerce_id);
         VehicleCompatibilityHelper::apply($articles, $commerce_id, $selection);
-        $articles = $articles->simplePaginate(12);
+        // Los artículos con stock van primero; el orden elegido queda dentro de cada grupo.
+        $articles = $articles->stockPrimero()->simplePaginate(12);
         if ($selection !== null) {
             $articles->appends(request()->only(['vehicle_model_id', 'vehicle_year', 'vehicle_version_id']));
         }
@@ -215,7 +218,8 @@ class HomeController extends Controller
         // Aplicar el vehículo también en el catálogo ordenado y sus páginas siguientes.
         $selection = VehicleCompatibilityHelper::selection(request(), $commerce_id);
         VehicleCompatibilityHelper::apply($articles, $commerce_id, $selection);
-        $articles = $articles->simplePaginate(12);
+        // Los artículos con stock van primero; el orden elegido queda dentro de cada grupo.
+        $articles = $articles->stockPrimero()->simplePaginate(12);
         if ($selection !== null) {
             $articles->appends(request()->only(['vehicle_model_id', 'vehicle_year', 'vehicle_version_id']));
         }
