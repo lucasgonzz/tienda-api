@@ -45,6 +45,11 @@ Route::get('/commerce/workdays/{commerce_id}',
 	'CommerceController@workdays'
 );
 
+// Textos legales de la tienda (mision tienda-legales-devoluciones): terminos, privacidad y devoluciones
+// con los datos reales del comercio. Los llaman navegadores de compradores: queda en el grupo `api`
+// con su throttle por IP (no se le saca).
+Route::get('/legal-documents/{commerce_id}', 'LegalDocumentController@index')->where('commerce_id', '[0-9]+');
+
 // SEO (mision seo-tiendas, 23/9/2026). Las consume seo.php, la capa PHP del dist de tienda-spa,
 // para armarle a los crawlers el head y un cuerpo estatico con links reales. El contrato (las
 // nueve claves de `pagina` y el XML de `sitemap`) esta en el docblock de SeoPaginas.
