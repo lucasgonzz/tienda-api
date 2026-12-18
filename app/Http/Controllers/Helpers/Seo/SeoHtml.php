@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers\Helpers\Seo;
 
+use App\Http\Controllers\Helpers\Legal\LegalDocuments;
+
 /**
  * Los pedazos de HTML de `cuerpo_html` (mision seo-tiendas).
  *
@@ -26,6 +28,7 @@ class SeoHtml
         '/quienes-somos'           => 'Quiénes somos',
         '/terminos-y-condiciones'  => 'Términos y condiciones',
         '/politica-de-privacidad'  => 'Política de privacidad',
+        '/politica-de-devoluciones' => 'Política de devoluciones',
     ];
 
     /** Tope de categorias en la navegacion del header. */
@@ -102,6 +105,9 @@ class SeoHtml
         foreach (self::INSTITUCIONALES as $path => $texto) {
             $items .= '<li><a href="'.e($ctx->url($path)).'">'.e($texto).'</a></li>';
         }
+        /* Botón de arrepentimiento (ancla de la política de devoluciones) y Defensa del Consumidor. */
+        $items .= '<li><a href="'.e($ctx->url('/politica-de-devoluciones#arrepentimiento')).'">Botón de arrepentimiento</a></li>';
+        $items .= '<li><a href="'.e(LegalDocuments::CONSUMER_DEFENSE_URL).'" rel="nofollow noopener">Defensa de las y los consumidores. Para reclamos ingrese aquí</a></li>';
         $html .= '<nav aria-label="Información"><ul>'.$items.'</ul></nav>';
 
         return $html.'</footer>';
@@ -167,6 +173,35 @@ class SeoHtml
             }
         }
         return '<nav aria-label="Migas de pan"><ol>'.$items.'</ol></nav>';
+    }
+
+    /**
+     * El cuerpo de un documento legal (terminos, privacidad, devoluciones) como HTML: fecha de
+     * actualizacion y, por seccion, un <section id> con su <h2>, sus parrafos y sus viñetas.
+     *
+     * 🔴 Todo pasa por e(): los textos llevan el nombre y los datos que cargo el comercio.
+     *
+     * @param  array  $documento  Un documento de LegalDocuments::document().
+     * @return string
+     */
+    static function documentoLegal(array $documento)
+    {
+        $html = '<p>Última actualización: '.e($documento['updated_label']).'</p>';
+        foreach ($documento['sections'] as $seccion) {
+            $html .= '<section id="'.e($seccion['id']).'"><h2>'.e($seccion['title']).'</h2>';
+            foreach ($seccion['paragraphs'] as $parrafo) {
+                $html .= '<p>'.e($parrafo).'</p>';
+            }
+            if (count($seccion['items'])) {
+                $html .= '<ul>';
+                foreach ($seccion['items'] as $item) {
+                    $html .= '<li>'.e($item).'</li>';
+                }
+                $html .= '</ul>';
+            }
+            $html .= '</section>';
+        }
+        return $html;
     }
 
     /**

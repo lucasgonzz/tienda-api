@@ -135,6 +135,9 @@ class SeoLlms
         $renglones[] = '## Optional';
         $renglones[] = '- '.self::enlace('Quiénes somos', $ctx->url('/quienes-somos'));
         $renglones[] = '- '.self::enlace('Contacto', $ctx->url('/contacto'));
+        $renglones[] = '- '.self::enlace('Política de devoluciones y cambios', $ctx->url('/politica-de-devoluciones'));
+        $renglones[] = '- '.self::enlace('Términos y condiciones', $ctx->url('/terminos-y-condiciones'));
+        $renglones[] = '- '.self::enlace('Política de privacidad', $ctx->url('/politica-de-privacidad'));
 
         return implode("\n", $renglones)."\n";
     }

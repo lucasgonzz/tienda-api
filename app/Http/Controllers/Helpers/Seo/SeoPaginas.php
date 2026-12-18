@@ -8,6 +8,8 @@ use App\Brand;
 use App\Category;
 use App\Cepa;
 use App\Http\Controllers\Helpers\ArticleHelper;
+use App\Http\Controllers\Helpers\Legal\LegalCommerceData;
+use App\Http\Controllers\Helpers\Legal\LegalDocuments;
 use App\Http\Controllers\Helpers\SegmentoDeFichaHelper;
 use App\PromocionVinoteca;
 use App\SubCategory;
@@ -65,6 +67,7 @@ class SeoPaginas
         'quienes-somos'          => 'Quiénes somos',
         'terminos-y-condiciones' => 'Términos y condiciones',
         'politica-de-privacidad' => 'Política de privacidad',
+        'politica-de-devoluciones' => 'Política de devoluciones y cambios',
         'promociones'            => 'Promociones',
         'catalogo'               => 'Catálogo',
     ];
@@ -845,8 +848,12 @@ class SeoPaginas
                 ->get();
             $contenido = '<p>'.e($descripcion).'</p>'.SeoHtml::listaDeFichas($ctx, $promociones);
         } else {
-            $descripcion = $titulo.' de '.$ctx->nombre.'.';
-            $contenido = '<p>'.e($descripcion).'</p>';
+            /* Terminos, privacidad y devoluciones: el texto legal completo, con los datos del comercio
+               (la misma fuente que el endpoint /api/legal-documents que dibuja la SPA). */
+            $documento = (new LegalDocuments(LegalCommerceData::from_commerce($ctx->commerce)))->document($clave);
+            $titulo = $documento['title'];
+            $descripcion = $documento['summary'];
+            $contenido = SeoHtml::documentoLegal($documento);
         }
 
         $descripcion = SeoContexto::cortar($descripcion);
@@ -1292,6 +1299,18 @@ class SeoPaginas
         }
         if (trim($descripcion) !== '') {
             $store['description'] = $descripcion;
+        }
+        /* Politica de devoluciones para Google (Merchant): 10 dias corridos, sin costo, link a la pagina. */
+        if ($ctx->sitio !== '') {
+            $store['hasMerchantReturnPolicy'] = [
+                '@type'                => 'MerchantReturnPolicy',
+                'applicableCountry'    => 'AR',
+                'returnPolicyCategory' => 'https://schema.org/MerchantReturnFiniteReturnWindow',
+                'merchantReturnDays'   => 10,
+                'returnMethod'         => 'https://schema.org/ReturnByMail',
+                'returnFees'           => 'https://schema.org/FreeReturn',
+                'merchantReturnLink'   => $ctx->url('/politica-de-devoluciones'),
+            ];
         }
         $redes = $ctx->redes();
         if (count($redes)) {

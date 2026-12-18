@@ -59,6 +59,7 @@ class SeoSitemap
     {
         if ($this->ctx->sitio !== '') {
             $this->agregarHome();
+            $this->agregarLegales();
             $categorias = $this->agregarCategorias();
             $this->agregarSubcategorias($categorias);
             $this->agregarAgrupador(Brand::class, 'marca');
@@ -78,6 +79,18 @@ class SeoSitemap
     private function agregarHome()
     {
         $this->agregar('/', null, $this->ctx->logo());
+    }
+
+    /**
+     * Las tres paginas legales (terminos, privacidad y devoluciones): sin lastmod ni imagen.
+     *
+     * @return void
+     */
+    private function agregarLegales()
+    {
+        $this->agregar('/terminos-y-condiciones');
+        $this->agregar('/politica-de-privacidad');
+        $this->agregar('/politica-de-devoluciones');
     }
 
     /**
