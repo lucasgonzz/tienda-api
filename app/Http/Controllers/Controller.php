@@ -143,10 +143,44 @@ class Controller extends BaseController
         return Auth::guard('buyer')->check();
     }
 
+    /**
+     * Normaliza el telefono que escribio el comprador al formato «+549» + numero.
+     *
+     * Deja sólo los dígitos y saca los prefijos que el comprador pudo haber escrito
+     * por su cuenta: «549», «54», el «9» de celular y el «0» de larga distancia. Así
+     * nunca se duplica el prefijo. Caso real: en la tienda de Pesca Mayorista el aviso
+     * de pedido nuevo mostró «+549+543407669807» porque el comprador ya había escrito «+54».
+     * Si no queda ningún dígito devuelve el valor recortado tal cual (no inventa un número).
+     *
+     * @param string $phone Teléfono tal como lo escribió el comprador.
+     * @return string Teléfono normalizado, por ejemplo «+5493407669807».
+     */
     function getNumber($phone) {
-        if (substr($phone, 0, 1) == '9') {
-            $phone = substr($phone, 1);
+        // Sólo los dígitos: se descartan «+», espacios, guiones y paréntesis.
+        $digits = preg_replace('/\D+/', '', (string) $phone);
+
+        // Sin dígitos no hay nada que normalizar: se devuelve lo que vino.
+        if ($digits === '') {
+            return trim((string) $phone);
         }
-        return '+549'.$phone;
+
+        // Prefijo de país: «549» (país + celular) o «54» (país).
+        if (substr($digits, 0, 3) === '549') {
+            $digits = substr($digits, 3);
+        } elseif (substr($digits, 0, 2) === '54') {
+            $digits = substr($digits, 2);
+        }
+
+        // El «9» de celular que el comprador pudo haber escrito.
+        if (substr($digits, 0, 1) === '9') {
+            $digits = substr($digits, 1);
+        }
+
+        // El «0» de larga distancia.
+        if (substr($digits, 0, 1) === '0') {
+            $digits = substr($digits, 1);
+        }
+
+        return '+549'.$digits;
     }
 }
